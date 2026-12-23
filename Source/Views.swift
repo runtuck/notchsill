@@ -133,6 +133,14 @@ struct ClosedView: View {
             }
             .padding(.leading, screen.notch == nil ? 0 : 8)
         case .rest: RestView(item: hub.store.settings.restLeft, battery: hub.battery)
+        case .timer: TimerRing(timer: hub.timer, line: 2.5).frame(width: 15, height: 15)
+        case .timerDone:
+            HStack(spacing: 5) {
+                Bounce(symbol: "bell.fill").foregroundStyle(Theme.accent)
+                Text("Time’s up").fixedSize()
+            }
+            .font(.system(size: 11.5, weight: .medium))
+        case .ping: PingLeft(ping: hub.alerts.ping)
         case .event:
             if let e = hub.calendar.soon {
                 HStack(spacing: 5) {
@@ -172,6 +180,9 @@ struct ClosedView: View {
                 .frame(maxWidth: .infinity, alignment: activity == .song && screen.notch != nil ? .trailing : .center)
                 .padding(.trailing, activity == .song && screen.notch != nil ? 11 : 0)
         case .rest: RestView(item: hub.store.settings.restRight, battery: hub.battery)
+        case .timer: TimerText(timer: hub.timer).font(.system(size: 12, weight: .semibold)).foregroundStyle(hub.timer.running?.paused == nil ? Theme.accent : Theme.dim)
+        case .timerDone: Text("\(Int((hub.timer.last?.total ?? 0) / 60)) min").font(.system(size: 11.5, weight: .medium)).monospacedDigit().foregroundStyle(Theme.dim)
+        case .ping: PingRight(ping: hub.alerts.ping)
         case .event:
             if let e = hub.calendar.soon {
                 HStack(spacing: 4) {
@@ -352,6 +363,112 @@ extension Color {
     }
 }
 
+// MARK: The timer, power and headphones
+
+/// The time left, one step a second, on the second.
+struct TimerText: View {
+    let timer: TimerModel
+
+    var body: some View {
+        let c = timer.running ?? timer.last
+        TimelineView(.periodic(from: (c?.end ?? .now).addingTimeInterval(-(c?.total ?? 0)), by: c?.paused == nil && timer.running != nil ? 1 : 3600)) { t in
+            Text(timer.running?.text(at: max(t.date, .now)) ?? "0:00").monospacedDigit().lineLimit(1).fixedSize()
+        }
+        .accessibilityLabel("Timer")
+    }
+}
+
+/// The share of the time that is left, closing in on nothing.
+struct TimerRing: View {
+    let timer: TimerModel
+    let line: CGFloat
+
+    var body: some View {
+        let c = timer.running
+        TimelineView(.periodic(from: (c?.end ?? .now).addingTimeInterval(-(c?.total ?? 0)), by: c != nil && c?.paused == nil ? 1 : 3600)) { t in
+            let k = c?.share(at: max(t.date, .now)) ?? 0
+            ZStack {
+                Circle().stroke(.white.opacity(0.18), lineWidth: line)
+                Circle().trim(from: 0, to: k).stroke(Theme.accent, style: StrokeStyle(lineWidth: line, lineCap: .round)).rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.3), value: k)
+            }
+            .opacity(c?.paused == nil ? 1 : 0.55)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A symbol that hops once as it arrives.
+struct Bounce: View {
+    let symbol: String
+    @State private var on = false
+
+    var body: some View {
+        Image(systemName: symbol).symbolEffect(.bounce, value: on).onAppear { on = true }
+    }
+}
+
+struct PingLeft: View {
+    let ping: Ping?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            switch ping {
+            case .plugged: Bounce(symbol: "bolt.fill").foregroundStyle(.green); Text("Plugged in")
+            case .low: Bounce(symbol: "exclamationmark.triangle.fill").foregroundStyle(.red); Text("Low battery")
+            case .headphones(let name, let symbol): Bounce(symbol: symbol).foregroundStyle(Theme.accent); Text(name)
+            case nil: EmptyView()
+            }
+        }
+        .font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+        .padding(.leading, 10).padding(.trailing, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct PingRight: View {
+    let ping: Ping?
+
+    var body: some View {
+        Group {
+            switch ping {
+            case .plugged(let l): BatteryFill(level: l, color: .green)
+            case .low(let l): BatteryFill(level: l, color: .red)
+            case .headphones: Text("Connected").foregroundStyle(Theme.dim)
+            case nil: EmptyView()
+            }
+        }
+        .font(.system(size: 11.5, weight: .medium)).lineLimit(1).fixedSize()
+        .padding(.trailing, 12)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// A battery that fills up to its level.
+struct BatteryFill: View {
+    let level: Int
+    let color: Color
+    @State private var full = false
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text("\(level)%").monospacedDigit()
+            HStack(spacing: 1) {
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).stroke(.white.opacity(0.45), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(color).frame(width: max(2, 19 * CGFloat(min(level, 100)) / 100 * (full || still ? 1 : 0))).padding(2)
+                }
+                .frame(width: 23, height: 12)
+                Capsule().fill(.white.opacity(0.45)).frame(width: 1.5, height: 4)
+            }
+        }
+        .onAppear { withAnimation(.smooth(duration: 0.9).delay(0.15)) { full = true } }
+        .accessibilityElement()
+        .accessibilityLabel("\(level) percent")
+    }
+}
+
 // MARK: - Open
 
 struct OpenView: View {
@@ -378,6 +495,8 @@ struct OpenView: View {
                 case .shelf: ShelfView(hub: hub).melts()
                 // The camera's picture is drawn by the system: it fades, it doesn't blur.
                 case .mirror: MirrorView(hub: hub).transition(.opacity)
+                case .timer: TimerView(hub: hub).melts()
+                case .clips: ClipsView(hub: hub).melts()
                 }
             }
             .animation(Move.melt, value: hub.tab)
@@ -399,7 +518,7 @@ struct OpenView: View {
     }
 
     private func symbol(_ t: HubTab) -> String {
-        switch t { case .home: "house.fill"; case .shelf: "tray.full.fill"; case .mirror: "web.camera.fill" }
+        switch t { case .home: "house.fill"; case .shelf: "tray.full.fill"; case .mirror: "web.camera.fill"; case .timer: "timer"; case .clips: "doc.on.clipboard.fill" }
     }
 }
 
@@ -857,10 +976,169 @@ struct MirrorView: View {
 }
 
 enum Privacy {
-    case calendar, camera, accessibility
+    case calendar, camera, accessibility, pasteboard
 
     @MainActor static func open(_ pane: Privacy) {
-        let name = switch pane { case .calendar: "Privacy_Calendars"; case .camera: "Privacy_Camera"; case .accessibility: "Privacy_Accessibility" }
+        let name = switch pane { case .calendar: "Privacy_Calendars"; case .camera: "Privacy_Camera"; case .accessibility: "Privacy_Accessibility"; case .pasteboard: "Privacy_Pasteboard" }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(name)") { NSWorkspace.shared.open(url) }
+    }
+}
+
+// MARK: Timer
+
+struct TimerView: View {
+    let hub: Hub
+
+    var body: some View {
+        let t = hub.timer
+        ZStack {
+            if t.running != nil { running.melts() } else { choose.melts() }
+        }
+        .animation(Move.melt, value: t.running != nil)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var choose: some View {
+        let t = hub.timer
+        return VStack(spacing: 10) {
+            HStack(spacing: 7) {
+                if t.done { Bounce(symbol: "bell.fill").foregroundStyle(Theme.accent) }
+                Text(t.done ? "Time’s up. Go again?" : "Start a timer")
+            }
+            .font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 12) {
+                ForEach(Array(hub.store.settings.timerLengths.enumerated()), id: \.offset) { _, m in LengthTile(minutes: m) { t.start(m) } }
+            }
+        }
+    }
+
+    private var running: some View {
+        let t = hub.timer, c = t.running ?? t.last
+        let paused = c?.paused != nil
+        return HStack(spacing: 26) {
+            ZStack {
+                TimerRing(timer: t, line: 7).padding(4)
+                TimerText(timer: t).font(.system(size: 25, weight: .semibold, design: .rounded)).foregroundStyle(paused ? Theme.dim : .white).minimumScaleFactor(0.6)
+            }
+            .frame(width: 132, height: 132)
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(Int((c?.total ?? 0) / 60)) minute timer").font(.system(size: 14, weight: .semibold))
+                    Text(paused ? "Paused" : "Until \((c?.end ?? .now).formatted(date: .omitted, time: .shortened))").font(.system(size: 12)).foregroundStyle(Theme.dim)
+                }
+                HStack(spacing: 10) {
+                    RoundButton(symbol: paused ? "play.fill" : "pause.fill", title: paused ? "Resume" : "Pause", size: 19, frame: 36) { t.toggle() }
+                    PillButton(title: "+1 min", strong: false) { t.add(60) }
+                    PillButton(title: "Stop", strong: false) { t.stop() }
+                }
+                .padding(.leading, -8)
+            }
+        }
+    }
+}
+
+struct LengthTile: View {
+    let minutes: Int
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                Text("\(minutes)").font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(hover ? Theme.accent : .white)
+                Text(minutes == 1 ? "minute" : "minutes").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
+            }
+            .frame(width: 104, height: 88)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(hover ? 0.14 : 0.08)))
+            .animation(Move.hover, value: hover)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 0.94))
+        .onHover { hover = $0 }
+        .accessibilityLabel("Start a \(minutes) minute timer")
+    }
+}
+
+// MARK: Clipboard
+
+struct ClipsView: View {
+    let hub: Hub
+
+    var body: some View {
+        let c = hub.clips
+        ZStack {
+            if c.items.isEmpty { empty.melts() } else { list.melts() }
+        }
+        .animation(Move.melt, value: c.items.isEmpty)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var empty: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "doc.on.clipboard").font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.faint)
+            Text(hub.clips.denied ? "macOS keeps Notchsill from reading the clipboard" : "Copy something and it shows up here").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.dim)
+            if hub.clips.denied {
+                PillButton(title: "Open Privacy Settings") { Privacy.open(.pasteboard) }
+            } else {
+                Text("It stays in memory and is gone when Notchsill quits.").font(.system(size: 11)).foregroundStyle(Theme.faint)
+            }
+        }
+    }
+
+    private var list: some View {
+        let c = hub.clips
+        return VStack(spacing: 4) {
+            HStack {
+                Text("Click to copy again").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
+                Spacer()
+                Button("Clear") { c.clear() }.buttonStyle(PressStyle()).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim).help("Forget everything here")
+            }
+            .padding(.horizontal, 8)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 2) { ForEach(c.items) { ClipRow(clips: c, clip: $0).transition(.opacity) } }
+                    .animation(Move.travel, value: c.items.map(\.id))
+            }
+        }
+    }
+}
+
+struct ClipRow: View {
+    let clips: Clips
+    let clip: Clip
+    @State private var hover = false
+
+    var body: some View {
+        let copied = clips.copied == clip.id
+        Button { clips.copy(clip) } label: {
+            HStack(spacing: 9) {
+                Group {
+                    if let i = clip.thumb { Image(nsImage: i).resizable().scaledToFit() } else { Image(systemName: "text.alignleft").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.faint) }
+                }
+                .frame(width: 20, height: 20)
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                Text(clip.text).font(.system(size: 12.5)).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 8)
+                ZStack(alignment: .trailing) {
+                    if copied { Label("Copied", systemImage: "checkmark").foregroundStyle(Theme.accent).melts() }
+                    else { Text(clip.app).foregroundStyle(Theme.faint).lineLimit(1).opacity(hover ? 0 : 1).melts() }
+                }
+                .font(.system(size: 11, weight: .medium))
+                .animation(Move.melt, value: copied)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 27)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(hover ? 0.11 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 0.985))
+        .overlay(alignment: .trailing) {
+            if hover && !copied {
+                Button { clips.remove(clip.id) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.dim).frame(width: 26, height: 27).contentShape(Rectangle()) }
+                    .buttonStyle(PressStyle(scale: 0.8)).transition(.opacity).help("Forget this one").accessibilityLabel("Forget this one")
+            }
+        }
+        .animation(Move.hover, value: hover)
+        .onHover { hover = $0 }
+        .accessibilityLabel("Copy again: \(clip.text)")
     }
 }

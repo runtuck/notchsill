@@ -52,6 +52,8 @@ enum UITest {
             print("press", hub.levels.press(k, fine: false, quietToggle: false)); fflush(stdout)
         case "add": hub.shelf.add([URL(fileURLWithPath: a.dropFirst().joined(separator: " "))])
         case "clear": hub.shelf.clear()
+        case "timer": if a[1] == "stop" { hub.timer.stop() } else if a[1] == "end" { hub.timer.finishNow() } else { hub.timer.start(Int(a[1])!) }
+        case "ping": hub.alerts.show(a[1] == "low" ? .low(20) : a[1] == "plug" ? .plugged(64) : .headphones(name: "AirPods Pro", symbol: "airpods"))
         case "hide": // Knocks a panel off screen, as a bad wake does.
             app.islands.islands.values.first?.panel.orderOut(nil)
         case "wake": NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)

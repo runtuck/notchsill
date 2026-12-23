@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- **Timer.** Pick one of three lengths on the new Timer tab and the time left sits beside the notch. Pause it, add a minute or stop it. When it runs out it rings softly and the notch says so. The lengths are yours to choose, and a running timer survives an update.
+- **Power and headphones.** Plug in, drop to 20 or 10 percent, or connect AirPods or other headphones, and the notch says so for a moment.
+- **Clipboard history**, off until you turn it on in Settings > Contents. The last things you copied, text, pictures and files, one click to copy again. It is kept in memory only and gone when Notchsill quits. It skips what apps mark as secret and what you copy in the password apps it knows.
+
 ## 1.2.2
 
 - Fixed: a double click on the notch opened the panel and closed it again, so it looked as if the click had done nothing. It now stays open, however slow the second click is.

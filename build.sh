@@ -14,12 +14,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION=1.2.2
-BUILD=5
+VERSION=1.3.0
+BUILD=6
 MIN_MACOS=14.0
 MODE=${1:-build}
-CORE=(Source/Layout.swift Source/Motion.swift Source/Core.swift Source/Store.swift Source/ReleaseCheck.swift)
+CORE=(Source/Layout.swift Source/Motion.swift Source/Core.swift Source/Moments.swift Source/Store.swift Source/ReleaseCheck.swift)
 SOURCES=($CORE Source/NowPlaying.swift Source/Audio.swift Source/Levels.swift Source/CalendarSource.swift Source/Shelf.swift Source/Battery.swift
+         Source/Alerts.swift Source/Clips.swift
          Source/Mirror.swift Source/Windows.swift Source/Hotkey.swift Source/Hub.swift Source/Islands.swift Source/Touch.swift Source/Views.swift
          Source/Updater.swift Source/Settings.swift Source/main.swift)
 FRAMEWORKS=(-framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework CryptoKit

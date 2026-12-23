@@ -812,7 +812,7 @@ final class Islands {
 
     func reconcile() {
         let s = hub.store.settings
-        let on = !s.tabs.isEmpty || s.levels
+        let on = !s.tabs.isEmpty || s.levels || s.alerts
         let want = on ? Layout.visible(Self.screens(), where: s.displays, over: s.fullScreen) : []
         let ids = Set(want.map(\.id))
         for (id, island) in islands where !ids.contains(id) {

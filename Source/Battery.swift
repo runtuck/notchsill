@@ -1,4 +1,5 @@
-// The battery level for beside the notch. macOS says when it changes; nothing polls, and it is off unless you show it.
+// The battery level for beside the notch. macOS says when it changes; nothing polls, and it is off unless you show
+// it or want to hear about it.
 
 import Foundation
 import IOKit.ps
@@ -9,6 +10,8 @@ final class Battery {
     /// 0 to 100, or nil on a Mac without a battery.
     private(set) var level: Int?
     private(set) var charging = false
+    /// What it was and what it is, on every change.
+    @ObservationIgnored var changed: (Power?, Power) -> Void = { _, _ in }
     @ObservationIgnored private var source: CFRunLoopSource?
 
     func set(on: Bool) {
@@ -25,6 +28,8 @@ final class Battery {
         } else {
             if let source { CFRunLoopSourceInvalidate(source) }
             source = nil
+            // Turned on again later, it starts afresh instead of comparing with an old level.
+            level = nil
         }
     }
 
@@ -34,8 +39,10 @@ final class Battery {
             guard let d = IOPSGetPowerSourceDescription(info, s)?.takeUnretainedValue() as? [String: Any], d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
                   let now = d[kIOPSCurrentCapacityKey] as? Int, let full = d[kIOPSMaxCapacityKey] as? Int, full > 0 else { continue }
             let l = min(max(now * 100 / full, 0), 100), c = d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
+            let was = level.map { Power(level: $0, plugged: charging) }
             if l != level { level = l }
             if c != charging { charging = c }
+            if was != Power(level: l, plugged: c) { changed(was, Power(level: l, plugged: c)) }
             return
         }
         level = nil

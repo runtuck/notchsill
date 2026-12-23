@@ -21,7 +21,7 @@ let laptop = ScreenInfo(id: 1, frame: CGRect(x: 0, y: 0, width: 1800, height: 11
 let below = ScreenInfo(id: 1, frame: CGRect(x: 386, y: -1169, width: 1800, height: 1169), notch: CGRect(x: 1177, y: -38, width: 221, height: 38), menuBarHeight: 39)
 let external = ScreenInfo(id: 2, frame: CGRect(x: 1800, y: 200, width: 2560, height: 1440), notch: nil, menuBarHeight: 30)
 let left = ScreenInfo(id: 3, frame: CGRect(x: -1080, y: -400, width: 1080, height: 1920), notch: nil, menuBarHeight: 24)
-let every: [Activity] = [.none, .dropHint, .level(.volume), .level(.brightness), .event, .media, .song, .rest]
+let every: [Activity] = [.none, .dropHint, .level(.volume), .level(.brightness), .event, .media, .song, .rest, .timer, .timerDone, .ping]
 
 do {
     let f = CGRect(x: 0, y: 0, width: 1512, height: 982)
@@ -68,7 +68,7 @@ do {
     for a in every {
         check(Layout.activity(a, on: laptop, over: .quiet) == a, "\(a) shows on a desktop")
         check(Layout.activity(a, on: full, over: .same) == a, "\(a) shows over full screen if you want everything there")
-        let brief = [.dropHint, .level(.volume), .level(.brightness)].contains(a)
+        let brief = [.dropHint, .level(.volume), .level(.brightness), .timerDone, .ping].contains(a)
         check(Layout.activity(a, on: full, over: .quiet) == (brief ? a : .none), "\(a) over full screen, quietly")
     }
     var video = external
@@ -224,7 +224,60 @@ do {
     check(Shortcut(key: 40, modifiers: 0x1B00, label: "K").title == "⌃⌥⇧⌘K", "marks in macOS's order")
     check(!Shortcut(key: 0, modifiers: 0, label: "A").usable && !Shortcut(key: 0, modifiers: 0x200, label: "A").usable, "a plain or shifted letter isn't a shortcut")
     check(Shortcut(key: 97, modifiers: 0, label: "F6").usable && !Shortcut(key: 45, modifiers: 0x1800, label: "").usable && !Shortcut(key: 900, modifiers: 0x1800, label: "N").usable, "function keys are, nonsense isn't")
-    check(HubTab.order([.mirror, .mirror]) == [.mirror, .home, .shelf] && HubTab.order([]) == [.home, .shelf, .mirror], "tab order is always complete")
+    check(HubTab.order([.mirror, .mirror]) == [.mirror, .home, .shelf, .timer, .clips] && HubTab.order([]) == HubTab.allCases, "tab order is always complete")
+}
+
+// MARK: - Timer, power, headphones, clipboard
+
+do {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    var c = Countdown(minutes: 5, now: t0)
+    check(c.text(at: t0) == "5:00" && c.text(at: t0.addingTimeInterval(1)) == "4:59" && c.text(at: t0.addingTimeInterval(299.5)) == "0:01", "counts whole seconds")
+    check(c.text(at: t0.addingTimeInterval(400)) == "0:00" && c.share(at: t0) == 1 && c.share(at: t0.addingTimeInterval(400)) == 0, "never below nothing")
+    c.toggle(at: t0.addingTimeInterval(60))
+    check(c.left(at: t0.addingTimeInterval(9000)) == 240, "paused, it waits")
+    c.add(60, at: t0.addingTimeInterval(9000))
+    check(c.left(at: t0) == 300 && c.total == 300, "a minute more while paused")
+    c.toggle(at: t0.addingTimeInterval(10000))
+    check(c.left(at: t0.addingTimeInterval(10100)) == 200, "and goes on from there")
+    c.add(1e9, at: t0.addingTimeInterval(10100))
+    check(c.left(at: t0.addingTimeInterval(10100)) == 10800, "at most three hours")
+    check(Countdown(minutes: 0, now: t0).total == 60 && Countdown(minutes: 9999, now: t0).total == 10800, "sensible lengths")
+    let back = try! JSONDecoder.notchsill.decode(Countdown.self, from: JSONEncoder.notchsill.encode(Countdown(minutes: 15, now: t0)))
+    check(back.usable(at: t0.addingTimeInterval(100)) && !back.usable(at: t0.addingTimeInterval(901)) && !back.usable(at: t0.addingTimeInterval(-9999)), "goes on after an update, unless it ran out")
+
+    check(PingRules.power(from: nil, to: Power(level: 5, plugged: false)) == nil, "nothing at launch")
+    check(PingRules.power(from: Power(level: 50, plugged: false), to: Power(level: 50, plugged: true)) == .plugged(50), "plugged in")
+    check(PingRules.power(from: Power(level: 50, plugged: true), to: Power(level: 51, plugged: true)) == nil, "charging on says nothing")
+    check(PingRules.power(from: Power(level: 50, plugged: true), to: Power(level: 50, plugged: false)) == nil, "nor does unplugging")
+    check(PingRules.power(from: Power(level: 21, plugged: false), to: Power(level: 20, plugged: false)) == .low(20), "20 percent")
+    check(PingRules.power(from: Power(level: 20, plugged: false), to: Power(level: 19, plugged: false)) == nil, "once")
+    check(PingRules.power(from: Power(level: 11, plugged: false), to: Power(level: 10, plugged: false)) == .low(10), "10 percent")
+    check(PingRules.power(from: Power(level: 40, plugged: false), to: Power(level: 7, plugged: false)) == .low(7), "also after a long sleep")
+
+    var a = Arrivals()
+    check(a.update(["AirPods"], at: t0).isEmpty, "headphones already there at launch")
+    check(a.update([], at: t0.addingTimeInterval(10)).isEmpty && a.update(["AirPods"], at: t0.addingTimeInterval(13)).isEmpty, "a short drop-out isn't a new connection")
+    _ = a.update([], at: t0.addingTimeInterval(20))
+    check(a.update(["AirPods", "Buds"], at: t0.addingTimeInterval(60)) == ["AirPods", "Buds"], "coming back later is")
+    check(a.update(["AirPods", "Buds"], at: t0.addingTimeInterval(61)).isEmpty, "once")
+
+    check(ClipRules.keeps(types: ["public.utf8-plain-text"], app: "com.apple.Notes"), "text is kept")
+    for s in ClipRules.secret { check(!ClipRules.keeps(types: ["public.utf8-plain-text", s], app: nil), "\(s) isn't") }
+    check(!ClipRules.keeps(types: ["public.utf8-plain-text"], app: "com.apple.Passwords") && !ClipRules.keeps(types: [], app: nil), "nor anything from a password app")
+    check(ClipRules.preview(" a\n\t b\u{202E}c ") == "a b c" && ClipRules.preview(String(repeating: "x", count: 9999)).count == 200, "one clean line")
+    check(ClipRules.preview("👩‍👩‍👧") == "👩‍👩‍👧", "emoji stay whole")
+    check(ClipRules.fits([1, 1, 1], limit: 2) == 2 && ClipRules.fits([ClipRules.room, 1], limit: 9) == 1, "count and size limits")
+
+    func pick(event: Bool = false, playing: Bool = false, timer: Bool = false, done: Bool = false, ping: Bool = false, level: LevelKind? = nil) -> Activity {
+        Activity.pick(dragging: false, level: level, eventSoon: event, playing: playing, timer: timer, timerDone: done, ping: ping)
+    }
+    check(pick(playing: true, timer: true) == .timer && pick(event: true, timer: true) == .event, "a timer before music, after the next event")
+    check(pick(event: true, done: true, ping: true) == .timerDone && pick(event: true, ping: true) == .ping && pick(done: true, level: .volume) == .level(.volume), "brief things first")
+    let s = AppSettings()
+    check(!s.clips && s.timers && s.alerts && s.tabs == [.home, .shelf, .mirror, .timer], "the clipboard is off until you turn it on")
+    let odd = try! JSONDecoder.notchsill.decode(AppSettings.self, from: Data(#"{"timerLengths":[5,0,9999],"clipLimit":100000,"countdown":7}"#.utf8))
+    check(odd.timerLengths == [5, 15, 25] && odd.clipLimit == 50 && odd.countdown == nil, "nonsense in the file")
 }
 
 // MARK: - Now playing
@@ -382,7 +435,7 @@ MainActor.assumeIsolated {
     try! Data(#"{"openOn":"hover","closeDelay":-4,"corners":900,"eventLead":0,"tabOrder":["shelf","shelf"],"feel":"wobbly","accent":"blue","shortcut":{"key":0,"modifiers":0,"label":"A"}}"#.utf8).write(to: s.url)
     let o = Store(folder: dir).settings
     check(o.openWith == .click, "settings from 1.0 move to click to open")
-    check(o.closeDelay == 0.1 && o.corners == 34 && o.eventLead == 1 && o.feel == .smooth && o.accent == .blue && o.shortcut == .standard && o.tabs == [.shelf, .home, .mirror], "out-of-range choices are put right")
+    check(o.closeDelay == 0.1 && o.corners == 34 && o.eventLead == 1 && o.feel == .smooth && o.accent == .blue && o.shortcut == .standard && o.tabs == [.shelf, .home, .mirror, .timer], "out-of-range choices are put right")
     check(!p.music && p.calendar && p.openWith == .click && p.displays == .all, "unknown values fall back one by one")
     try! Data("not json".utf8).write(to: s.url)
     let b = Store(folder: dir)
@@ -401,6 +454,7 @@ MainActor.assumeIsolated {
     check(Agenda.soon([quarter], now: noon, dismissed: []) == nil && Agenda.soon([quarter], now: noon, dismissed: [], lead: 900) == quarter, "the countdown starts when you choose")
 
     var t = AppSettings()
+    t.timers = false
     check(t.tabs == [.home, .shelf, .mirror], "tabs")
     t.music = false
     check(t.tabs == [.shelf, .mirror], "no Home with nothing on it")

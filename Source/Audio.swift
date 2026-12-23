@@ -9,6 +9,7 @@ struct OutputDevice: Equatable, Identifiable, Sendable {
     let id: AudioObjectID
     let name: String
     let symbol: String
+    var headphones = false
 }
 
 @MainActor @Observable
@@ -115,7 +116,7 @@ final class AudioOutput {
         return AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr ? v : nil
     }
 
-    private static func outputs() -> [OutputDevice] {
+    static func outputs() -> [OutputDevice] {
         var a = address(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
@@ -132,7 +133,11 @@ final class AudioOutput {
             var name: Unmanaged<CFString>?
             var ns = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
             guard AudioObjectGetPropertyData(id, &na, 0, nil, &ns, &name) == noErr, let text = name?.takeRetainedValue() as String? else { return nil }
-            return OutputDevice(id: id, name: text, symbol: symbol(number(id, kAudioDevicePropertyTransportType), text))
+            let transport = number(id, kAudioDevicePropertyTransportType)
+            // The headphone jack is the built-in output with another "data source".
+            let jack = transport == kAudioDeviceTransportTypeBuiltIn && number(id, kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput) == 0x6864_706E // 'hdpn'
+            let wireless = transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+            return OutputDevice(id: id, name: text, symbol: jack ? "headphones" : symbol(transport, text), headphones: jack || wireless)
         }
     }
 

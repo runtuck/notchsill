@@ -185,8 +185,30 @@ struct SettingsView: View {
             }
             module("Volume and brightness", "Shows them in the notch instead of macOS’s pop-up. macOS only allows that with Accessibility access. Notchsill gets only the special top-row keys, never your typing.", app.levels)
             if hub.store.settings.levels && !hub.levels.active { fix("Accessibility access is off.", .accessibility) }
+            module("Timer", "Three lengths, one click to start. The time left sits beside the notch.", app.binding(\.timers))
+            if hub.store.settings.timers {
+                LabeledContent("Lengths") {
+                    HStack(spacing: 6) { ForEach(0 ..< 3, id: \.self) { length($0) } }
+                }
+                .padding(.leading, 12)
+                Toggle("Ring when time is up", isOn: app.binding(\.timerSound)).padding(.leading, 12)
+            }
+            module("Power and headphones", "Says so for a moment when you plug in, drop to 20 or 10 percent, or connect headphones.", app.binding(\.alerts))
+            module("Clipboard history", "The last things you copied, one click to copy again. It is kept in memory only, never saved or sent, and gone when Notchsill quits. It skips what apps mark as secret and anything copied in the password apps it knows. A password copied somewhere else is kept like any other text.", app.binding(\.clips))
+            if hub.store.settings.clips {
+                Picker("Remember", selection: app.binding(\.clipLimit)) { ForEach([10, 20, 50], id: \.self) { Text("The last \($0)").tag($0) } }.padding(.leading, 12)
+                if hub.clips.denied { fix("macOS keeps Notchsill from reading the clipboard.", .pasteboard) }
+            }
             module("Mirror", "Check your camera before a call. The camera is on only while the Mirror tab is open.", app.binding(\.mirror))
         }
+    }
+
+    private func length(_ i: Int) -> some View {
+        let now = hub.store.settings.timerLengths[i]
+        return Picker("Length \(i + 1)", selection: Binding(get: { now }, set: { hub.store.settings.timerLengths[i] = $0; app.changed() })) {
+            ForEach(Set([1, 2, 3, 5, 10, 15, 20, 25, 30, 45, 60, 90, 120, 180, now]).sorted(), id: \.self) { Text("\($0) min").tag($0) }
+        }
+        .labelsHidden().fixedSize()
     }
 
     private func fix(_ text: String, _ pane: Privacy) -> some View {

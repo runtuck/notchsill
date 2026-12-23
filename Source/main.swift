@@ -7,7 +7,11 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     // NOTCHSILL_DATA_DIR keeps test runs away from your real settings.
     let store = Store(folder: ProcessInfo.processInfo.environment["NOTCHSILL_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? Store.defaultFolder)
+    #if UITEST
+    lazy var hub = Hub(store: store, board: NSPasteboard(name: .init("io.github.runtuck.notchsill.uitest")))
+    #else
     lazy var hub = Hub(store: store)
+    #endif
     lazy var updater = Updater(store: store)
     lazy var actions = AppActions(hub: hub, updater: updater)
     lazy var islands = Islands(hub: hub)
@@ -45,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hub.mirror.stop()
         hub.player.set(on: false)
         hub.levels.set(on: false)
+        hub.alerts.set(on: false)
         store.save()
     }
 

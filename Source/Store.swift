@@ -15,6 +15,17 @@ struct AppSettings: Codable, Equatable, Sendable {
     /// Off until you turn them on: these two need a permission.
     var calendar = false
     var levels = false
+    /// Off until you turn it on: it remembers what you copy.
+    var clips = false
+    var clipLimit = 20
+    var timers = true
+    /// The three lengths on the Timer tab, in minutes.
+    var timerLengths = [5, 15, 25]
+    var timerSound = true
+    /// The timer that is running, so it survives an update.
+    var countdown: Countdown?
+    /// Plugged in, running low, headphones connected.
+    var alerts = true
 
     var showMusicClosed = true
     var animateBars = true
@@ -71,6 +82,14 @@ struct AppSettings: Codable, Equatable, Sendable {
         mirror = value(.mirror, d.mirror)
         calendar = value(.calendar, d.calendar)
         levels = value(.levels, d.levels)
+        clips = value(.clips, d.clips)
+        clipLimit = min(max(value(.clipLimit, d.clipLimit), 5), 50)
+        timers = value(.timers, d.timers)
+        let lengths = value(.timerLengths, d.timerLengths)
+        timerLengths = lengths.count == 3 && lengths.allSatisfy(Countdown.minutes.contains) ? lengths : d.timerLengths
+        timerSound = value(.timerSound, d.timerSound)
+        countdown = (try? c.decodeIfPresent(Countdown.self, forKey: .countdown)) ?? nil
+        alerts = value(.alerts, d.alerts)
         showMusicClosed = value(.showMusicClosed, d.showMusicClosed)
         animateBars = value(.animateBars, d.animateBars)
         openWith = value(.openWith, d.openWith)
@@ -111,6 +130,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         if music || calendar { out.append(.home) }
         if shelf { out.append(.shelf) }
         if mirror { out.append(.mirror) }
+        if timers { out.append(.timer) }
+        if clips { out.append(.clips) }
         return HubTab.order(tabOrder).filter(out.contains)
     }
 
@@ -121,6 +142,7 @@ struct AppSettings: Codable, Equatable, Sendable {
 
     var resting: Bool { restLeft != .nothing || restRight != .nothing }
     var showsBattery: Bool { restLeft == .battery || restRight == .battery }
+    var watchesBattery: Bool { showsBattery || alerts }
 }
 
 /// Writes a Codable value owner-only and atomically (temp file, then rename).

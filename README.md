@@ -1,6 +1,6 @@
 # Notchsill
 
-**Your music, files and next meeting, in the notch.** Click the notch and it opens: play controls, today's events with a Join button, a shelf for files, and a mirror. Move away and it's gone. No notch? It works at the top of any display.
+**Your music, files and next meeting, in the notch.** Click the notch and it opens: play controls, today's events with a Join button, a shelf for files, a timer, clipboard history and a mirror. Move away and it's gone. No notch? It works at the top of any display.
 
 Free, open source, no account, nothing leaves your Mac.
 
@@ -85,6 +85,28 @@ Shows the volume and brightness keys in the notch instead of macOS's pop-up. ⇧
 
 ![A volume level beside the notch](docs/screenshot-volume.png)
 
+### Timer
+
+One click starts 5, 15 or 25 minutes, or whichever three lengths you set. The time left sits beside the notch. Pause it, add a minute or stop it on the Timer tab. When it runs out it rings three times (you can turn that off) and the notch says so until you open it, for up to a minute. A running timer keeps its end time through sleep and through an update.
+
+![A small ring on the left of the notch and the time left on the right](docs/screenshot-timer.png)
+
+### Power and headphones
+
+The notch says so for a moment when you plug in, when the battery drops to 20 or 10 percent, and when AirPods, other Bluetooth audio or wired headphones connect.
+
+![AirPods Pro on the left of the notch, Connected on the right](docs/screenshot-headphones.png)
+
+### Clipboard history (off until you turn it on)
+
+The last 10, 20 or 50 things you copied: text with its formatting, pictures and files. Click one to copy it again, or forget one or all of them.
+
+- **Kept in memory only.** Nothing is written to disk or sent, and it is gone when Notchsill quits or you switch it off.
+- **Skips what apps mark as secret**, as most password managers do, and anything copied while a password app it knows is in front (Apple Passwords, 1Password, Bitwarden, KeePassXC and others). A password copied somewhere else, such as from a note or a web page, looks like any other text and is kept.
+- Copies over 10 MB are skipped.
+
+![Copied things in the open notch: two texts, a picture and a file, each with the app it came from](docs/screenshot-clipboard.png)
+
 ### Mirror
 
 Check your hair before a call. The camera is on only while that tab is open: it stops when the panel closes, the display sleeps or the Mac locks. Nothing is recorded.
@@ -92,18 +114,19 @@ Check your hair before a call. The camera is on only while that tab is open: it 
 ## Displays and full screen
 
 - Shows on **every display** by default, or only the one with the notch (with the lid closed, your main display).
-- **Works over full-screen apps.** Nothing shows there until you point at the notch, then a click opens it as usual. Volume and file drags still show. Prefer everything, or nothing at all? **Settings > Behavior > Over full-screen apps**.
+- **Works over full-screen apps.** Nothing shows there until you point at the notch, then a click opens it as usual. Volume, file drags, power, headphones and a timer that ran out still show. Prefer everything, or nothing at all? **Settings > Behavior > Over full-screen apps**.
 - After sleep, or when displays are plugged in or out, it checks its own windows and puts them back if macOS lost one.
 
 ## Battery
 
-Every module you switch off stops completely, and nothing polls. Music waits for macOS to say something changed. Measured on an M5 MacBook Pro with music playing and the notch closed: under 0.1% CPU over 20 seconds, for Notchsill and its music helper together. The moving bars are drawn by macOS's window server, which that number doesn't include. They stop in Low Power Mode and with Reduce Motion, and you can turn them off.
+Every module you switch off stops completely. Nothing polls, except clipboard history if you turn it on: macOS doesn't tell apps about a new copy, so it compares one number about twice a second. Music waits for macOS to say something changed. Measured on an M5 MacBook Pro with music playing and the notch closed: under 0.1% CPU over 20 seconds, for Notchsill and its music helper together. The moving bars are drawn by macOS's window server, which that number doesn't include. They stop in Low Power Mode and with Reduce Motion, and you can turn them off.
 
 ## Permissions
 
 | Feature | Asks for | When |
 | --- | --- | --- |
-| Music, shelf, AirDrop, shortcut | Nothing | |
+| Music, shelf, AirDrop, timer, power and headphones, shortcut | Nothing | |
+| Clipboard history | Usually nothing | macOS has a per-app switch for reading the clipboard. If it is off for Notchsill, the tab says so |
 | Mirror | Camera | The first time you open the Mirror tab |
 | Calendar | Calendar | When you turn it on |
 | Volume and brightness | Accessibility | When you turn it on. macOS only lets apps replace its pop-up with this. Notchsill listens for the special top-row keys only, never your typing |
@@ -131,8 +154,8 @@ rm -r ~/Library/Application\ Support/Notchsill
 
 - **The update check is the only network access.** Once a day (or when you click **Check for Updates**), Notchsill asks `api.github.com` for the latest release of `runtuck/notchsill`. Nothing about you or your Mac is sent beyond the request itself. Updates are only downloaded when you click **Update**.
 - No account, no analytics, no telemetry.
-- What you play, your events and your camera picture are shown and forgotten: never saved, never sent.
-- `~/Library/Application Support/Notchsill` holds your settings, the shelf's list and photos dropped as data. The folder is readable only by you.
+- What you play, your events, your camera picture and what you copy are never saved and never sent.
+- `~/Library/Application Support/Notchsill` holds your settings (with the end time of a running timer), the shelf's list and photos dropped as data. The folder is readable only by you.
 - Built with the hardened runtime. Its only entitlements are Camera and Calendars.
 
 ## Limitations
@@ -149,7 +172,7 @@ You need Xcode 16 or later (or its Command Line Tools). From the repository root
 
 ```sh
 ./build.sh            # build/Notchsill.app for this Mac
-./build.sh test       # unit tests (layout, motion, now playing, agenda, Join links, keys, shelf, settings, updates)
+./build.sh test       # unit tests (layout, motion, timer, clipboard rules, now playing, agenda, Join links, keys, shelf, settings, updates)
 ./build.sh install    # build and copy to ~/Applications
 ```
 

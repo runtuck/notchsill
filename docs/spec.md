@@ -1,4 +1,4 @@
-# Notchsill spec (v1.1)
+# Notchsill spec (v1.3)
 
 **One line:** the notch as a small window sill: what's playing, a file shelf, today's events, volume and brightness, and a
 mirror. Bundle id `io.github.runtuck.notchsill`, accent `#FFB23E`, macOS 14+, MIT.
@@ -15,9 +15,9 @@ Bar to beat: NotchNook (paid), boring.notch and Atoll (free, GPL; none of their 
 - Motion (`Motion.swift`): one shape on interruptible springs, stepped by the display's own clock and applied straight to
   layers. The content is laid out once on a canvas that stays still on the screen; the window grows before anything moves and
   shrinks after everything has stopped. Nothing is laid out during a motion. Reduce Motion: only fades.
-- Closed priority: file drag, volume or brightness, event soon, music, then time, date or battery if chosen.
+- Closed priority: file drag, volume or brightness, timer that ran out, power or headphones, event soon, running timer, music, then time, date or battery if chosen.
 - `reconcile()` runs on display changes, Space changes, wake and user switch, and rebuilds any panel the window server lost.
-- Over a full-screen app the notch is invisible until you point at it; a click opens it. Volume and drags still show. Options: everything, or never. No other window opens there.
+- Over a full-screen app the notch is invisible until you point at it; a click opens it. Volume, drags and brief notices still show. Options: everything, or never. No other window opens there.
 
 ## Modules (each fully stops when off)
 - **Music** (on): `/usr/bin/osascript` helper with an embedded script, private MediaRemote through Apple's own program,
@@ -27,6 +27,10 @@ Bar to beat: NotchNook (paid), boring.notch and Atoll (free, GPL; none of their 
 - **Mirror** (on, camera only while the tab is open): stops on close, display sleep, lock and user switch.
 - **Calendar** (off): EventKit, today and tomorrow, countdown from 10 min before (adjustable) to 5 min after, one timer for the next change.
   Join links: https, known hosts, no user info or port.
+- **Timer** (on): three lengths, 1 to 180 minutes. Holds its end time, not a count; saved in the settings so it survives an update.
+- **Power and headphones** (on): IOKit power source and CoreAudio device notifications, 3.2 s each.
+- **Clipboard history** (off): memory only, 10 to 50 items, 10 MB each and 60 MB together. Compares the change count every
+  0.6 s, the only polling in the app. Skips nspasteboard.org markers and known password apps.
 - **Volume and brightness** (off): event tap for system-defined events only (needs Accessibility); a key it can't act on goes
   to macOS untouched. Brightness of the built-in display through DisplayServices.
 
@@ -35,4 +39,4 @@ Bar to beat: NotchNook (paid), boring.notch and Atoll (free, GPL; none of their 
 - Only network access: the update check. Files are owner-only.
 
 ## Not in it
-Live Activities, weather, timers, clipboard history, lyrics.
+Live Activities, weather, lyrics.

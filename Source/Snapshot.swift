@@ -192,6 +192,39 @@ enum Snapshot {
         hub.show(.mirror)
         open("mirror")
 
+        hub.show(.timer)
+        open("timer-choose")
+        var c = Countdown(minutes: 25, now: Date())
+        c.end = Date().addingTimeInterval(1122)
+        hub.timer.demo(c)
+        open("timer-running")
+        closed("timer", .timer)
+        closed("timer-ext", .timer, external)
+        c.toggle(at: Date())
+        hub.timer.demo(c)
+        open("timer-paused")
+        hub.timer.demo(nil, done: true)
+        open("timer-done")
+        closed("timer-up", .timerDone)
+        closed("timer-up-ext", .timerDone, external)
+        hub.timer.demo(nil)
+        for (name, p) in [("plugged", Ping.plugged(64)), ("low", .low(20)), ("headphones", .headphones(name: "AirPods Pro", symbol: "airpods"))] {
+            hub.alerts.show(p)
+            closed("ping-\(name)", .ping)
+            closed("ping-\(name)-ext", .ping, external)
+        }
+        store.settings.clips = true
+        hub.show(.clips)
+        open("clips-empty")
+        func clip(_ k: Clip.Kind, _ t: String, _ app: String, _ i: NSImage? = nil) -> Clip { Clip(kind: k, text: t, payload: [], thumb: i, app: app) }
+        let clips = [clip(.text, "See you at the pier at 6, bring the blue umbrella", "Messages"), clip(.text, "https://github.com/runtuck/notchsill", "Safari"),
+                     clip(.image, "Image, 1200 × 800", "Preview", cover(1)), clip(.file, "Contract.pdf", "Finder", files[1].1), clip(.text, "#FFB23E", "Notes")]
+        hub.clips.demo(clips)
+        open("clips")
+        hub.clips.demo(clips, copied: clips[1].id)
+        open("clips-copied")
+        store.settings.clips = false
+
         // README pictures: the real panel on a drawn desktop.
         store.settings.calendar = true
         hub.show(.home)
@@ -216,7 +249,19 @@ enum Snapshot {
         hub.shelf.demo(files)
         scene("screenshot-shelf", height: 270, open: true)
 
-        if ProcessInfo.processInfo.environment["NOTCHSILL_CLICKS"] != nil { clicks(hub); return }
+        hub.timer.demo(c)
+        c.toggle(at: Date())
+        hub.timer.demo(c)
+        scene("screenshot-timer", height: 90, open: false, .timer)
+        hub.timer.demo(nil)
+        hub.alerts.show(.headphones(name: "AirPods Pro", symbol: "airpods"))
+        scene("screenshot-headphones", height: 90, open: false, .ping)
+        store.settings.clips = true
+        hub.show(.clips)
+        hub.clips.demo(clips)
+        scene("screenshot-clipboard", height: 270, open: true)
+
+        if ProcessInfo.processInfo.environment["NOTCHSILL_CLICKS"] != nil { clicks(hub); copies(); rings(hub); return }
         if let film = ProcessInfo.processInfo.environment["NOTCHSILL_FILM_DIR"] {
             hub.show(.home)
             self.film(hub, to: URL(fileURLWithPath: film, isDirectory: true))
@@ -226,7 +271,7 @@ enum Snapshot {
         let actions = AppActions(hub: hub, updater: Updater(store: store))
         for dark in [false, true] {
             let sfx = dark ? "-dark" : ""
-            for (page, height) in [(SettingsView.Page.contents, 1420.0), (.look, 800), (.behavior, 860), (.general, 560)] {
+            for (page, height) in [(SettingsView.Page.contents, 1900.0), (.look, 800), (.behavior, 860), (.general, 560)] {
                 render(SettingsView(app: actions, updater: actions.updater, page: page).frame(height: height), width: 540, dark: dark, to: out.appendingPathComponent("settings-\(page.rawValue.lowercased())\(sfx).png"))
             }
             render(WelcomeView(app: actions, hasNotch: true, openSettings: {}, close: {}).background(Color(nsColor: .windowBackgroundColor)), width: 480, dark: dark,
@@ -298,7 +343,7 @@ enum Snapshot {
             i.open(); settle(); wait(0.3)
             let left = i.shapeOnScreen.minX
             for dy in [0.0, 1, 4, 12, 24, 33] where dy < Layout.strip(screen) {
-                for (tab, x) in [(HubTab.shelf, 72.0), (.home, 28), (.mirror, 113)] {
+                for (tab, x) in [(HubTab.shelf, 72.0), (.home, 28), (.mirror, 113), (.timer, 150), (.clips, 186)] {
                     hub.tab = tab == .home ? .shelf : .home
                     wait(0.05)
                     click(CGPoint(x: left + x, y: top - dy)); wait(0.05)
@@ -309,6 +354,71 @@ enum Snapshot {
         }
         print("clicks \(tried), ignored \(dead.count)")
         for (k, v) in Dictionary(grouping: dead, by: { $0.replacingOccurrences(of: #"x=-?\d+ "#, with: "", options: .regularExpression) }).sorted(by: { $0.key < $1.key }) { print("  ignored:", k, "(\(v.count) spots)") }
+    }
+
+    /// A real timer, a second long and silent, and a brief notice, from start to gone.
+    static func rings(_ hub: Hub) {
+        func wait(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+        hub.player.demo(nil, art: nil)
+        hub.store.settings.calendar = false
+        hub.calendar.demo([], now: Date())
+        hub.store.settings.timerSound = false
+        hub.alerts.show(.plugged(64))
+        var seen = ["\(hub.activity)"]
+        wait(3.5); seen.append("\(hub.activity)")
+        hub.timer.start(5); seen.append("\(hub.activity)")
+        hub.timer.finishNow(); wait(1.4); seen.append("\(hub.activity)")
+        hub.closed(); hub.opened(); seen.append(hub.tab.rawValue)
+        hub.settled(); seen.append("\(hub.activity)")
+        hub.audio.set(on: false)
+        print("rings: \(seen.joined(separator: " ")), saved \(String(describing: hub.store.settings.countdown))")
+        print("outputs:", AudioOutput.outputs().map { "\($0.symbol) \($0.headphones)" })
+    }
+
+    /// The clipboard history against a pasteboard of its own, never yours.
+    static func copies() {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let c = Clips(board: pb)
+        var bad: [String] = []
+        func check(_ ok: Bool, _ what: String) { if !ok { bad.append(what) } }
+        func put(_ types: [NSPasteboard.PasteboardType: Data]) {
+            pb.clearContents()
+            let i = NSPasteboardItem()
+            for (t, d) in types { i.setData(d, forType: t) }
+            pb.writeObjects([i])
+            c.look()
+        }
+        func text(_ s: String) -> [NSPasteboard.PasteboardType: Data] { [.string: Data(s.utf8)] }
+        put(text("before"))
+        c.set(on: true, limit: 5)
+        c.look()
+        check(c.items.isEmpty, "what was there before it was on is kept")
+        put(text("one\n two"))
+        check(c.items.map(\.text) == ["one two"], "a copy isn't kept")
+        put(text("hunter2").merging([.init("org.nspasteboard.ConcealedType"): Data([1])]) { a, _ in a })
+        check(c.items.count == 1, "a concealed copy is kept")
+        put([.rtf: Data("{\\rtf1 hi}".utf8), .string: Data("hi".utf8)])
+        put(text("three"))
+        put(text("one\n two"))
+        check(c.items.map(\.text) == ["one two", "three", "hi"], "a repeat moves up")
+        c.copy(c.items[2])
+        check(pb.string(forType: .string) == "hi" && pb.data(forType: .rtf) != nil, "copying again loses formatting")
+        c.look()
+        check(c.items.count == 3, "its own copy is new")
+        put([.png: NSBitmapImageRep(data: cover(0).tiffRepresentation!)!.representation(using: .png, properties: [:])!])
+        check(c.items.first?.kind == .image && c.items.first?.thumb != nil, "a picture isn't kept")
+        put([.fileURL: URL(fileURLWithPath: "/Applications").dataRepresentation])
+        check(c.items.first?.text == "Applications" && c.items.first?.kind == .file, "a file isn't kept")
+        put([.string: Data(count: ClipRules.most + 1)])
+        check(c.items.first?.text == "Applications", "a huge copy is kept")
+        put(text("  \n "))
+        check(c.items.first?.text == "Applications", "an empty copy is kept")
+        for i in 0 ..< 9 { put(text("n\(i)")) }
+        check(c.items.map(\.text) == ["n8", "n7", "n6", "n5", "n4"], "the limit")
+        c.set(on: false, limit: 5)
+        check(c.items.isEmpty, "off keeps them")
+        print("copies: \(bad.isEmpty ? "ok" : bad.joined(separator: "; "))")
     }
 
     static func film(_ hub: Hub, to url: URL) {

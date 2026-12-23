@@ -30,14 +30,24 @@ enum Activity: Hashable, Sendable {
     case media
     /// Music with its title beside the notch.
     case song
+    /// A timer that is running, and one that just ran out.
+    case timer
+    case timerDone
+    /// Plugged in, running low or headphones connected, for a moment.
+    case ping
     /// The things you chose for quiet moments: the time, the date, the battery.
     case rest
 
-    /// Volume and brightness come first (they are brief), then the next event, then music, then the quiet items.
-    static func pick(dragging: Bool, level: LevelKind?, eventSoon: Bool, playing: Bool, title: Bool = false, rest: Bool = false) -> Activity {
+    /// What is brief comes first: volume and brightness, a timer that ran out, power and headphones. Then the next event, a running
+    /// timer, music and the quiet items.
+    static func pick(dragging: Bool, level: LevelKind?, eventSoon: Bool, playing: Bool, title: Bool = false, rest: Bool = false,
+                     timer: Bool = false, timerDone: Bool = false, ping: Bool = false) -> Activity {
         if dragging { return .dropHint }
         if let level { return .level(level) }
+        if timerDone { return .timerDone }
+        if ping { return .ping }
         if eventSoon { return .event }
+        if timer { return .timer }
         if playing { return title ? .song : .media }
         return rest ? .rest : .none
     }
@@ -68,6 +78,9 @@ enum Layout {
         case .rest: 66
         case .event: notch ? 104 : 74 // beside a notch, the event's name has to fit in the wing
         case .level: 96
+        case .timer: 60
+        case .timerDone: 84
+        case .ping: 118
         }
     }
 
@@ -77,7 +90,7 @@ enum Layout {
         case .none: edgeWidth
         case .dropHint: 130
         case .media, .song, .event: 150
-        case .rest: 12
+        case .rest, .timer, .timerDone, .ping: 12
         case .level: 40
         }
     }
@@ -172,12 +185,13 @@ enum Layout {
         return p
     }
 
-    /// What the closed notch shows on this display. Over a full-screen app, only what you just did: a volume key or a drag.
+    /// What the closed notch shows on this display. Over a full-screen app, only what is brief: a volume key, a drag,
+    /// a timer that ran out, power and headphones.
     static func activity(_ a: Activity, on s: ScreenInfo, over: FullScreenChoice) -> Activity {
         guard s.fullScreen, over != .same else { return a }
         switch a {
-        case .level, .dropHint: return a
-        case .none, .event, .media, .song, .rest: return .none
+        case .level, .dropHint, .timerDone, .ping: return a
+        case .none, .event, .media, .song, .rest, .timer: return .none
         }
     }
 
@@ -299,9 +313,9 @@ enum Accent: String, Codable, CaseIterable, Sendable {
 }
 
 enum HubTab: String, Codable, CaseIterable, Sendable {
-    case home, shelf, mirror
+    case home, shelf, mirror, timer, clips
 
-    var title: String { rawValue.capitalized }
+    var title: String { self == .clips ? "Clipboard" : rawValue.capitalized }
 
     /// Your order, with anything missing or repeated put right.
     static func order(_ list: [HubTab]) -> [HubTab] {
