@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.2
+
+- **Stays with you in full screen.** A running timer, the next event's countdown and music now show over full-screen apps, where the notch used to be empty until you pointed at it. Music stays hidden over the app that is playing it, so nothing sits on top of a film. Prefer it empty? Settings > Behavior > Over full-screen apps > Only when you point at it. If you had picked that yourself, please pick it again: it was also the old default, so Notchsill can't tell the two apart.
+- **More room on displays without a notch.** The two sides now sit about as far apart as they do beside a real notch.
+
 ## 1.3.1
 
 - Fixed: on a display without a notch, the notch lit up when you pointed at it but a click on it could do nothing. macOS was still using the smaller area from before it lit up, so the click went to what was behind. Notchsill now tells macOS exactly where it takes clicks.

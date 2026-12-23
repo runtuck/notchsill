@@ -62,18 +62,35 @@ do {
     check(ids([full, external], .all) == [2], "a full-screen app hides that display's panel only")
     check(ids([full, external], .notchOnly) == [], "full screen on the notch display doesn't move it elsewhere")
     check(ids([full, external], .all, .quiet) == [1, 2] && ids([full, external], .all, .same) == [1, 2], "the notch works over full screen")
-    check(AppSettings().fullScreen == .quiet, "over full screen from the start")
+    check(AppSettings().inFullScreen == .live, "over full screen from the start")
     let old = try! JSONDecoder.notchsill.decode(AppSettings.self, from: Data(#"{"overFullScreen":false}"#.utf8))
-    check(old.fullScreen == .quiet, "also after updating from 1.0")
+    check(old.inFullScreen == .live, "also after updating from 1.0")
+    for (was, now) in [("quiet", FullScreenChoice.live), ("same", .same), ("never", .never), ("odd", .live)] {
+        let s = try! JSONDecoder.notchsill.decode(AppSettings.self, from: Data(#"{"fullScreen":"\#(was)"}"#.utf8))
+        check(s.inFullScreen == now, "\(was) from 1.3 becomes \(now)")
+        var chosen = s
+        chosen.inFullScreen = .quiet
+        let again = try! JSONDecoder.notchsill.decode(AppSettings.self, from: JSONEncoder.notchsill.encode(chosen))
+        check(again.inFullScreen == .quiet, "and a new choice stays")
+    }
     for a in every {
         check(Layout.activity(a, on: laptop, over: .quiet) == a, "\(a) shows on a desktop")
         check(Layout.activity(a, on: full, over: .same) == a, "\(a) shows over full screen if you want everything there")
         let brief = [.dropHint, .level(.volume), .level(.brightness), .timerDone, .ping].contains(a)
         check(Layout.activity(a, on: full, over: .quiet) == (brief ? a : .none), "\(a) over full screen, quietly")
+        check(Layout.activity(a, on: full, over: .live) == (a == .rest ? .none : a), "\(a) over full screen by default")
     }
     var video = external
     video.fullScreen = true
     check(NotchMotion(Layout.pose(video, Layout.activity(.media, on: video, over: .quiet), open: false, hover: false)).shade < 0.02, "nothing is drawn over a video until you point")
+    video.fullScreenApps = ["com.apple.TV"]
+    for a in [Activity.media, .song] {
+        check(Layout.activity(a, on: video, over: .live, player: "com.apple.TV") == .none, "\(a) stays off the film it belongs to")
+        check(Layout.activity(a, on: video, over: .live, player: "com.apple.Music") == a, "\(a) from another app shows")
+        check(Layout.activity(a, on: external, over: .live, player: "com.apple.TV") == a, "\(a) shows on the other display")
+    }
+    check(Layout.activity(.timer, on: video, over: .live, player: "com.apple.TV") == .timer, "the timer shows over a film")
+    for a in every where a != .none { check(Layout.middle(a) >= 150, "\(a) has a notch's room between its sides without one") }
     check(ids([laptop, laptop], .all) == [1], "a mirrored display counts once")
     check(ids([ScreenInfo(id: 5, frame: .zero, notch: nil, menuBarHeight: 0)], .all) == [], "a display that is still waking up")
     check(ids([], .all) == [], "no displays")

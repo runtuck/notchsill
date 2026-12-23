@@ -13,6 +13,8 @@ struct ScreenInfo: Equatable, Sendable {
     let menuBarHeight: CGFloat
     /// A full-screen app has this display right now.
     var fullScreen = false
+    /// The bundle ids of the apps in that full-screen Space; more than one in split view.
+    var fullScreenApps: Set<String> = []
 
     /// The notch from what macOS reports: the areas either side of it and the safe area at the top.
     static func notchRect(frame: CGRect, safeTop: CGFloat, left: CGRect?, right: CGRect?) -> CGRect? {
@@ -67,6 +69,8 @@ enum Layout {
     /// How thick the invisible strip is that opens the panel on a display without a notch.
     static let edge: CGFloat = 4
     static let edgeWidth: CGFloat = 220
+    /// The room between the two wings on a display without a notch: about a MacBook's notch.
+    static let gap: CGFloat = 180
 
     /// Width of each wing beside the notch.
     static func wing(_ activity: Activity, notch: Bool) -> CGFloat {
@@ -84,14 +88,11 @@ enum Layout {
         }
     }
 
-    /// Without a notch the two wings sit either side of a short text instead of the camera.
+    /// Without a notch the two wings sit as far apart as they do beside a real one. A short text can go between them.
     static func middle(_ activity: Activity) -> CGFloat {
         switch activity {
         case .none: edgeWidth
-        case .dropHint: 130
-        case .media, .song, .event: 150
-        case .rest, .timer, .timerDone, .ping: 12
-        case .level: 40
+        default: gap
         }
     }
 
@@ -189,13 +190,16 @@ enum Layout {
         return p
     }
 
-    /// What the closed notch shows on this display. Over a full-screen app, only what is brief: a volume key, a drag,
-    /// a timer that ran out, power and headphones.
-    static func activity(_ a: Activity, on s: ScreenInfo, over: FullScreenChoice) -> Activity {
+    /// What the closed notch shows on this display. Over a full-screen app always what is brief: a volume key, a drag, a timer
+    /// that ran out, power and headphones. A running timer, the next event and music too, unless you chose to keep it clear.
+    /// Music stays away from the app that plays it: that is a film or a video call, and you're looking at it.
+    static func activity(_ a: Activity, on s: ScreenInfo, over: FullScreenChoice, player: String? = nil) -> Activity {
         guard s.fullScreen, over != .same else { return a }
         switch a {
         case .level, .dropHint, .timerDone, .ping: return a
-        case .none, .event, .media, .song, .rest, .timer: return .none
+        case .event, .timer: return over == .live ? a : .none
+        case .media, .song: return over == .live && !(player.map(s.fullScreenApps.contains) ?? false) ? a : .none
+        case .none, .rest: return .none
         }
     }
 
@@ -237,10 +241,11 @@ enum GlassStyle: String, Codable, CaseIterable, Sendable {
 
 /// What happens on a display while a full-screen app has it.
 enum FullScreenChoice: String, Codable, CaseIterable, Sendable {
-    case quiet, same, never
+    case live, quiet, same, never
 
     var title: String {
         switch self {
+        case .live: "Timer, events and music"
         case .quiet: "Only when you point at it"
         case .same: "Same as on the desktop"
         case .never: "Never"

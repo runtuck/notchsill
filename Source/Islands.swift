@@ -344,7 +344,7 @@ final class Island: NSObject {
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.title = "Notchsill"
         panel.setAccessibilityLabel("Notchsill")
-        WindowRules.configurePanel(panel, overFullScreen: hub.store.settings.fullScreen != .never)
+        WindowRules.configurePanel(panel, overFullScreen: hub.store.settings.inFullScreen != .never)
         panel.onKey = { [weak self] e in self?.key(e) ?? false }
         panel.onCancel = { [weak self] in self?.close() }
 
@@ -407,7 +407,7 @@ final class Island: NSObject {
     }
 
     func update(activity all: Activity) {
-        let activity = Layout.activity(all, on: model.screen, over: settings.fullScreen)
+        let activity = Layout.activity(all, on: model.screen, over: settings.inFullScreen, player: hub.player.track?.app)
         guard activity != model.activity else { return }
         model.activity = activity
         apply(animated: true)
@@ -838,19 +838,19 @@ final class Islands {
     }
 
     static func screens() -> [ScreenInfo] {
-        let full = Spaces.fullScreen()
+        let full = Spaces.fullScreenApps()
         return NSScreen.screens.compactMap { s in
             guard let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return nil }
             let notch = ScreenInfo.notchRect(frame: s.frame, safeTop: s.safeAreaInsets.top, left: s.auxiliaryTopLeftArea, right: s.auxiliaryTopRightArea)
             let bar = s.frame.maxY - s.visibleFrame.maxY
-            return ScreenInfo(id: id, frame: s.frame, notch: notch, menuBarHeight: bar > 1 ? bar : NSStatusBar.system.thickness, fullScreen: full.contains(id))
+            return ScreenInfo(id: id, frame: s.frame, notch: notch, menuBarHeight: bar > 1 ? bar : NSStatusBar.system.thickness, fullScreen: full[id] != nil, fullScreenApps: full[id] ?? [])
         }
     }
 
     func reconcile() {
         let s = hub.store.settings
         let on = !s.tabs.isEmpty || s.levels || s.alerts
-        let want = on ? Layout.visible(Self.screens(), where: s.displays, over: s.fullScreen) : []
+        let want = on ? Layout.visible(Self.screens(), where: s.displays, over: s.inFullScreen) : []
         let ids = Set(want.map(\.id))
         for (id, island) in islands where !ids.contains(id) {
             island.discard()
@@ -867,13 +867,13 @@ final class Islands {
             }
             let island = Island(screen: screen, hub: hub, owner: self)
             islands[screen.id] = island
-            island.model.activity = Layout.activity(activity, on: screen, over: s.fullScreen)
+            island.model.activity = Layout.activity(activity, on: screen, over: s.inFullScreen, player: hub.player.track?.app)
             island.show()
         }
     }
 
     private func observe() {
-        withObservationTracking { _ = hub.activity } onChange: { [weak self] in
+        withObservationTracking { _ = hub.activity; _ = hub.player.track?.app } onChange: { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.observe() } }
         }
         let a = hub.activity
@@ -882,7 +882,7 @@ final class Islands {
 
     func settingsChanged() {
         let s = hub.store.settings
-        islands.values.forEach { WindowRules.configurePanel($0.panel, overFullScreen: s.fullScreen != .never); $0.restyle() }
+        islands.values.forEach { WindowRules.configurePanel($0.panel, overFullScreen: s.inFullScreen != .never); $0.restyle() }
         reconcile()
         watchDrags(s.shelf && s.growOnDrag)
     }

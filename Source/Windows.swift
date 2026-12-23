@@ -1,8 +1,8 @@
 // How Notchsill's windows behave with Spaces and full-screen apps, kept in one place so it can be checked.
 //
 // The rule: no window ever opens by itself over a full-screen app. Settings and the welcome are ordinary windows on a desktop
-// Space. The notch panel is there, but at rest it is invisible and only answers when you point at the notch and click
-// (Layout.activity). Settings > Behavior can show everything there, or take the panel down ("Never").
+// Space. The notch panel is there: it shows a running timer, the next event and music, and otherwise nothing until you point at
+// it (Layout.activity). Settings > Behavior can show less, everything, or take the panel down ("Never").
 
 import AppKit
 
@@ -35,20 +35,27 @@ enum Spaces {
     private static let copy: Copy? = handle.flatMap { dlsym($0, "CGSCopyManagedDisplaySpaces") }.map { unsafeBitCast($0, to: Copy.self) }
 
     /// Full-screen (and split view) Spaces have type 4; ordinary desktops 0.
-    static func fullScreen() -> Set<CGDirectDisplayID> {
+    static func fullScreen() -> Set<CGDirectDisplayID> { Set(fullScreenApps().keys) }
+
+    /// The same displays, each with the apps in that Space.
+    static func fullScreenApps() -> [CGDirectDisplayID: Set<String>] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         var n: UInt32 = 0
-        guard CGGetActiveDisplayList(16, &ids, &n) == .success else { return [] }
+        guard CGGetActiveDisplayList(16, &ids, &n) == .success else { return [:] }
         let active = Array(ids.prefix(Int(n)))
         guard let connection, let copy, let list = copy(connection(), nil)?.takeRetainedValue() as? [[String: Any]] else {
-            return Set(active.filter { covered(CGDisplayBounds($0)) })
+            return Dictionary(uniqueKeysWithValues: active.filter { covered(CGDisplayBounds($0)) }.map { ($0, []) })
         }
-        var out: Set<CGDirectDisplayID> = []
-        for d in list where ((d["Current Space"] as? [String: Any])?["type"] as? Int) == 4 {
+        var out: [CGDirectDisplayID: Set<String>] = [:]
+        for d in list {
+            guard let space = d["Current Space"] as? [String: Any], space["type"] as? Int == 4 else { continue }
+            // One process, or a list of them in split view.
+            let pids = (space["pid"] as? [Int]) ?? (space["pid"] as? Int).map { [$0] } ?? []
+            let apps = Set(pids.compactMap { NSRunningApplication(processIdentifier: pid_t($0))?.bundleIdentifier })
             let name = d["Display Identifier"] as? String ?? ""
             // With "Displays have separate Spaces" off there is one entry for all of them.
-            if name == "Main" { return Set(active) }
-            for id in active where uuid(id) == name { out.insert(id) }
+            if name == "Main" { return Dictionary(uniqueKeysWithValues: Set(active).map { ($0, apps) }) }
+            for id in active where uuid(id) == name { out[id] = apps }
         }
         return out
     }

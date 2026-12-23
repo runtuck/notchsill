@@ -164,10 +164,16 @@ enum Snapshot {
         store.settings.calendar = true
         closed("event", .event)
         closed("event-ext", .event, external)
+        store.settings.restLeft = .date
+        store.settings.restRight = .time
+        closed("rest-ext", .rest, external)
+        store.settings.restLeft = .nothing
+        store.settings.restRight = .nothing
         closed("drop", .dropHint)
         for step in 4 ... 12 {
             hub.levels.demo(LevelState(kind: .volume, value: Double(step) / 16))
             closed("volume-\(step)", .level(.volume))
+            if step == 8 { closed("volume-ext", .level(.volume), external) }
             hub.levels.demo(LevelState(kind: .brightness, value: Double(step) / 16))
             closed("brightness-\(step)", .level(.brightness))
         }
@@ -263,6 +269,7 @@ enum Snapshot {
 
         if ProcessInfo.processInfo.environment["NOTCHSILL_CLICKS"] != nil { clicks(hub); copies(); rings(hub); return }
         if ProcessInfo.processInfo.environment["NOTCHSILL_ROUTES"] != nil { routes(hub); return }
+        if ProcessInfo.processInfo.environment["NOTCHSILL_FULL"] != nil { fullScreen(hub); return }
         if let film = ProcessInfo.processInfo.environment["NOTCHSILL_FILM_DIR"] {
             hub.show(.home)
             self.film(hub, to: URL(fileURLWithPath: film, isDirectory: true))
@@ -355,6 +362,20 @@ enum Snapshot {
         }
         print("clicks \(tried), ignored \(dead.count)")
         for (k, v) in Dictionary(grouping: dead, by: { $0.replacingOccurrences(of: #"x=-?\d+ "#, with: "", options: .regularExpression) }).sorted(by: { $0.key < $1.key }) { print("  ignored:", k, "(\(v.count) spots)") }
+    }
+
+    /// What each connected display would show right now with a timer running or music on, from the app's own code. Draws nothing.
+    static func fullScreen(_ hub: Hub) {
+        for screen in Islands.screens() {
+            let i = Island(screen: ScreenInfo(id: screen.id, frame: screen.frame, notch: screen.notch, menuBarHeight: screen.menuBarHeight), hub: hub, owner: Islands(hub: hub))
+            i.update(screen: screen)
+            i.update(activity: .timer)
+            print(screen.notch == nil ? "no notch:" : "notch:", screen.fullScreen ? "full screen, apps found: \(screen.fullScreenApps.count)" : "desktop",
+                  "| timer:", i.model.activity, "| music from there:", Layout.activity(.media, on: screen, over: .live, player: screen.fullScreenApps.first),
+                  "| music from elsewhere:", Layout.activity(.media, on: screen, over: .live, player: "example.player"),
+                  "| only when pointed at:", Layout.activity(.timer, on: screen, over: .quiet))
+            i.discard()
+        }
     }
 
     /// Asks macOS which spots of the real panel it would send a click to, while it is at rest, lit, open and on its way back.

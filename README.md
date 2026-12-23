@@ -114,7 +114,7 @@ Check your hair before a call. The camera is on only while that tab is open: it 
 ## Displays and full screen
 
 - Shows on **every display** by default, or only the one with the notch (with the lid closed, your main display).
-- **Works over full-screen apps.** Nothing shows there until you point at the notch, then a click opens it as usual. Volume, file drags, power, headphones and a timer that ran out still show. Prefer everything, or nothing at all? **Settings > Behavior > Over full-screen apps**.
+- **Works over full-screen apps.** A running timer, the next event and music stay beside the notch, and a click opens it as usual. Music hides over the app that is playing it, so nothing covers a film. Prefer it empty until you point at it, or never there at all? **Settings > Behavior > Over full-screen apps**.
 - After sleep, or when displays are plugged in or out, it checks its own windows and puts them back if macOS lost one.
 
 ## Battery

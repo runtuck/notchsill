@@ -37,8 +37,8 @@ struct AppSettings: Codable, Equatable, Sendable {
     var hoverLight = true
     var haptics = true
     var displays: DisplayChoice = .all
-    /// 1.0 saved a switch called "overFullScreen" that was off; the new name lets everyone start with this.
-    var fullScreen: FullScreenChoice = .quiet
+    /// Saved as "fullScreen" up to 1.3, where the default was to show nothing until you point.
+    var inFullScreen: FullScreenChoice = .live
     var hotkey = true
     var shortcut = Shortcut.standard
     var menuBarIcon = true
@@ -116,13 +116,17 @@ struct AppSettings: Codable, Equatable, Sendable {
         tabOrder = HubTab.order(value(.tabOrder, d.tabOrder))
         rememberTab = value(.rememberTab, d.rememberTab)
         displays = value(.displays, d.displays)
-        fullScreen = value(.fullScreen, d.fullScreen)
+        // "Same" and "never" were choices, "quiet" was the default everyone had saved: only that one moves to the new default.
+        let older = (try? decoder.container(keyedBy: OlderKeys.self)).flatMap { try? $0.decodeIfPresent(FullScreenChoice.self, forKey: .fullScreen) }
+        inFullScreen = value(.inFullScreen, older == .same || older == .never ? older! : d.inFullScreen)
         hotkey = value(.hotkey, d.hotkey)
         menuBarIcon = value(.menuBarIcon, d.menuBarIcon)
         growOnDrag = value(.growOnDrag, d.growOnDrag)
         removeAfterDrag = value(.removeAfterDrag, d.removeAfterDrag)
         hiddenCalendars = value(.hiddenCalendars, d.hiddenCalendars)
     }
+
+    private enum OlderKeys: String, CodingKey { case fullScreen }
 
     /// The tabs of the open panel, in your order. Home is there while it has something to show.
     var tabs: [HubTab] {
