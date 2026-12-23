@@ -152,6 +152,11 @@ enum Snapshot {
         hub.dropTarget = false
         hub.overAirDrop = false
         for n in 1 ... files.count { hub.shelf.demo(Array(files.prefix(n))); open("shelf-\(n)") }
+        hub.dropTarget = true
+        hub.overAirDrop = true
+        open("shelf-4-airdrop")
+        hub.dropTarget = false
+        hub.overAirDrop = false
         for (n, f) in files.enumerated() { write(f.1, scale: 2, to: layers.appendingPathComponent("file-\(n).png")) }
         hub.mirror.demoImage = face
         hub.mirror.start()
