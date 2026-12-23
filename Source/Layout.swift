@@ -22,31 +22,36 @@ struct ScreenInfo: Equatable, Sendable {
 }
 
 /// What the closed notch shows, most urgent first.
-enum Activity: Equatable, Sendable {
+enum Activity: Hashable, Sendable {
     case none
     case dropHint
     case level(LevelKind)
     case event
     case media
+    /// Music with its title beside the notch.
+    case song
+    /// The things you chose for quiet moments: the time, the date, the battery.
+    case rest
 
-    /// Volume and brightness come first (they are brief), then the next event, then music.
-    static func pick(dragging: Bool, level: LevelKind?, eventSoon: Bool, playing: Bool) -> Activity {
+    /// Volume and brightness come first (they are brief), then the next event, then music, then the quiet items.
+    static func pick(dragging: Bool, level: LevelKind?, eventSoon: Bool, playing: Bool, title: Bool = false, rest: Bool = false) -> Activity {
         if dragging { return .dropHint }
         if let level { return .level(level) }
         if eventSoon { return .event }
-        if playing { return .media }
-        return .none
+        if playing { return title ? .song : .media }
+        return rest ? .rest : .none
     }
 }
 
-enum LevelKind: Equatable, Sendable { case volume, brightness }
+enum LevelKind: Hashable, Sendable { case volume, brightness }
 
 enum Layout {
     /// The open panel, without its shadow margin.
     static let openWidth: CGFloat = 640
+    static let corners: ClosedRange<Double> = 10 ... 34
     static let openBody: CGFloat = 168
-    /// Room around the open panel for its shadow.
-    static let shadow: CGFloat = 24
+    /// Room around the open panel for its shadow, and for a bouncy opening to swing past its size.
+    static let shadow: CGFloat = 40
     /// The small outward curve where the panel meets the top edge of the screen.
     static let flare: CGFloat = 8
     /// How thick the invisible strip is that opens the panel on a display without a notch.
@@ -59,6 +64,8 @@ enum Layout {
         case .none: 0
         case .dropHint: 36
         case .media: 40
+        case .song: notch ? 132 : 40 // without a notch the title sits in the middle
+        case .rest: 66
         case .event: notch ? 104 : 74 // beside a notch, the event's name has to fit in the wing
         case .level: 96
         }
@@ -69,7 +76,8 @@ enum Layout {
         switch activity {
         case .none: edgeWidth
         case .dropHint: 130
-        case .media, .event: 150
+        case .media, .song, .event: 150
+        case .rest: 12
         case .level: 40
         }
     }
@@ -89,8 +97,8 @@ enum Layout {
         return CGSize(width: middle(activity) + 2 * (wing(activity, notch: false) + flare), height: strip(s))
     }
 
-    static func openSize(_ s: ScreenInfo) -> CGSize {
-        CGSize(width: min(openWidth, s.frame.width - 2 * shadow), height: strip(s) + openBody)
+    static func openSize(_ s: ScreenInfo, width: CGFloat = openWidth) -> CGSize {
+        CGSize(width: min(width, s.frame.width - 2 * shadow), height: strip(s) + openBody)
     }
 
     /// The middle of the notch, or of the display.
@@ -111,7 +119,37 @@ enum Layout {
     }
 
     static func closedFrame(_ s: ScreenInfo, _ a: Activity) -> CGRect { hang(closedSize(s, a), on: s) }
-    static func openFrame(_ s: ScreenInfo) -> CGRect { hang(openSize(s), on: s, margin: shadow) }
+    static func openFrame(_ s: ScreenInfo, width: CGFloat = openWidth) -> CGRect { hang(openSize(s, width: width), on: s, margin: shadow) }
+
+    /// The still sheet everything is drawn on, centered on the notch to the half point. The window moves over it and never
+    /// moves it, so a window changing size can't push the picture sideways.
+    static func canvas(_ s: ScreenInfo, width: CGFloat = openWidth) -> CGRect {
+        let o = openSize(s, width: width), w = o.width + 2 * shadow, h = o.height + shadow
+        return CGRect(x: centerX(s) - w / 2, y: s.frame.maxY - h, width: w, height: h)
+    }
+
+    /// The shape for a state: at rest, under the pointer, or open.
+    static func pose(_ s: ScreenInfo, _ activity: Activity, open: Bool, hover: Bool, light: Bool = true, width: CGFloat = openWidth, corners: Double = 26) -> Pose {
+        if open {
+            let o = openSize(s, width: width)
+            return Pose(width: o.width, height: o.height, flare: flare, radius: corners, out: 1, content: 1)
+        }
+        let c = closedSize(s, activity), idle = activity == .none
+        var p = Pose(width: c.width, height: c.height, flare: idle ? 0 : flare, radius: idle ? (s.notch == nil ? 0 : 10) : 11, idle: idle, beside: idle ? 0 : 1)
+        guard hover, light else { return p }
+        // The swell: big enough to notice, small enough not to cover anything.
+        if idle && s.notch == nil {
+            (p.width, p.height, p.flare, p.radius) = (180, 14, 6, 9)
+        } else {
+            p.width += idle ? 2 * flare + 10 : 12
+            p.height += 9
+            p.flare = flare
+            p.radius = 14
+        }
+        p.idle = false
+        p.light = 1
+        return p
+    }
 
     /// Which displays get a panel right now.
     static func visible(_ screens: [ScreenInfo], where choice: DisplayChoice, overFullScreen: Bool) -> [ScreenInfo] {
@@ -148,4 +186,79 @@ enum OpenOn: String, Codable, CaseIterable, Sendable {
     }
 }
 
-enum HubTab: String, Codable, CaseIterable, Sendable { case home, shelf, mirror }
+/// When the open panel goes away by itself.
+enum CloseOn: String, Codable, CaseIterable, Sendable {
+    case leave, click
+
+    var title: String {
+        switch self {
+        case .leave: "When the pointer leaves"
+        case .click: "When you click elsewhere"
+        }
+    }
+}
+
+enum PanelWidth: String, Codable, CaseIterable, Sendable {
+    case compact, regular, wide
+
+    var points: CGFloat { switch self { case .compact: 560; case .regular: 640; case .wide: 760 } }
+    var title: String { rawValue.capitalized }
+}
+
+/// What can sit beside the notch when nothing else is going on.
+enum RestItem: String, Codable, CaseIterable, Sendable {
+    case nothing, time, date, battery
+
+    var title: String { rawValue.capitalized }
+}
+
+/// The highlight color in the notch. All are light enough for black text.
+enum Accent: String, Codable, CaseIterable, Sendable {
+    case amber, coral, pink, violet, blue, teal, green, white
+
+    var rgb: [Double] {
+        switch self {
+        case .amber: [1, 0.698, 0.243]
+        case .coral: [1, 0.52, 0.42]
+        case .pink: [1, 0.55, 0.76]
+        case .violet: [0.74, 0.63, 1]
+        case .blue: [0.42, 0.72, 1]
+        case .teal: [0.36, 0.85, 0.83]
+        case .green: [0.48, 0.87, 0.50]
+        case .white: [0.94, 0.94, 0.94]
+        }
+    }
+
+    var title: String { rawValue.capitalized }
+}
+
+enum HubTab: String, Codable, CaseIterable, Sendable {
+    case home, shelf, mirror
+
+    var title: String { rawValue.capitalized }
+
+    /// Your order, with anything missing or repeated put right.
+    static func order(_ list: [HubTab]) -> [HubTab] {
+        var out: [HubTab] = []
+        for t in list + allCases where !out.contains(t) { out.append(t) }
+        return out
+    }
+}
+
+/// A keyboard shortcut: the key, Carbon's modifier bits, and how the key is written.
+struct Shortcut: Codable, Equatable, Sendable {
+    var key: UInt32
+    var modifiers: UInt32
+    var label: String
+
+    static let standard = Shortcut(key: 45, modifiers: 0x1800, label: "N") // ⌃⌥N
+
+    var title: String {
+        let marks: [(UInt32, String)] = [(0x1000, "⌃"), (0x800, "⌥"), (0x200, "⇧"), (0x100, "⌘")]
+        return marks.filter { modifiers & $0.0 != 0 }.map(\.1).joined() + label
+    }
+
+    /// Needs ⌘, ⌃ or ⌥, unless it's a function key: a plain letter would take that letter away from every app.
+    var usable: Bool { key < 128 && !label.isEmpty && label.count <= 12 && (modifiers & 0x1900 != 0 || Self.functionKeys.contains(key)) }
+    static let functionKeys: Set<UInt32> = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+}

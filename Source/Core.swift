@@ -128,7 +128,7 @@ struct DayEvent: Identifiable, Equatable, Sendable {
 }
 
 enum Agenda {
-    /// A countdown shows from this long before an event...
+    /// A countdown shows from this long before an event unless you choose otherwise...
     static let lead: TimeInterval = 10 * 60
     /// ...until this long after it starts.
     static let tail: TimeInterval = 5 * 60
@@ -152,14 +152,14 @@ enum Agenda {
     }
 
     /// The event to count down to: the closest start between `lead` before and `tail` after now.
-    static func soon(_ events: [DayEvent], now: Date, dismissed: Set<String>) -> DayEvent? {
+    static func soon(_ events: [DayEvent], now: Date, dismissed: Set<String>, lead: TimeInterval = lead) -> DayEvent? {
         events.filter { !$0.allDay && !dismissed.contains($0.id) && $0.end > now
             && $0.start.timeIntervalSince(now) <= lead && now.timeIntervalSince($0.start) < tail }
             .min { abs($0.start.timeIntervalSince(now)) < abs($1.start.timeIntervalSince(now)) }
     }
 
     /// The next moment the closed notch or the list can change: one timer is set for it instead of checking all the time.
-    static func nextChange(_ events: [DayEvent], now: Date, dismissed: Set<String>, calendar: Calendar) -> Date {
+    static func nextChange(_ events: [DayEvent], now: Date, dismissed: Set<String>, calendar: Calendar, lead: TimeInterval = lead) -> Date {
         var times: [Date] = []
         for e in events {
             if !e.allDay {
@@ -169,7 +169,7 @@ enum Agenda {
             }
             times.append(e.end)
         }
-        if let s = soon(events, now: now, dismissed: dismissed) {
+        if let s = soon(events, now: now, dismissed: dismissed, lead: lead) {
             // While a countdown shows, the next whole minute before the start.
             let left = s.start.timeIntervalSince(now)
             if left > 0 { times.append(s.start.addingTimeInterval(-((left / 60).rounded(.up) - 1) * 60)) }

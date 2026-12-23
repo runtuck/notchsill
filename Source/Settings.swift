@@ -37,6 +37,9 @@ final class AppActions {
     let updater: Updater
     let login = LoginItem()
     var hotkeyTaken = false
+    /// Waiting for you to press a new shortcut: the current one is let go so it can be pressed too.
+    var recording = false
+    @ObservationIgnored var preview: () -> Void = {}
     /// Called after any setting changes.
     @ObservationIgnored var changed: () -> Void = {}
 
@@ -70,6 +73,9 @@ final class AppActions {
 struct SettingsView: View {
     @Bindable var app: AppActions
     @Bindable var updater: Updater
+    @State var page = Page.contents
+
+    enum Page: String, CaseIterable { case contents = "Contents", look = "Look", behavior = "Behavior", general = "General" }
 
     private var hub: Hub { app.hub }
 
@@ -86,8 +92,24 @@ struct SettingsView: View {
                 .padding(.vertical, 4)
             }
             if let e = hub.store.fileError { Section { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) } }
-            modules
-            opening
+            Section {
+                Picker("Page", selection: $page) { ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden()
+            }
+            switch page {
+            case .contents: modules; beside
+            case .look: look
+            case .behavior: opening; closing
+            case .general: general
+            }
+        }
+        .formStyle(.grouped)
+        .toggleStyle(SillSwitch())
+        .frame(width: 540)
+        .frame(minHeight: 520, idealHeight: 720)
+        .modifier(WindowTint())
+    }
+
+    @ViewBuilder private var general: some View {
             Section("General") {
                 Toggle("Open Notchsill at login", isOn: Binding(get: { app.login.enabled }, set: { app.login.set($0) }))
                 if app.login.needsApproval { note("Allow Notchsill in System Settings › General › Login Items.") }
@@ -105,12 +127,6 @@ struct SettingsView: View {
                 .font(.callout)
                 note("Everything stays on your Mac. The only network request Notchsill makes is the update check, to GitHub.")
             }
-        }
-        .formStyle(.grouped)
-        .toggleStyle(SillSwitch())
-        .frame(width: 540)
-        .frame(minHeight: 520, idealHeight: 720)
-        .modifier(WindowTint())
     }
 
     private func note(_ text: String) -> some View {
@@ -132,6 +148,7 @@ struct SettingsView: View {
                    : "What’s playing on your Mac, with controls and a sound output switch.", app.binding(\.music))
             if hub.store.settings.music {
                 Toggle("Show it beside the notch while music plays", isOn: app.binding(\.showMusicClosed)).padding(.leading, 12)
+                Toggle("Add the song’s title", isOn: app.binding(\.showTitle)).disabled(!hub.store.settings.showMusicClosed).padding(.leading, 12)
                 Toggle("Animate the bars", isOn: app.binding(\.animateBars)).disabled(!hub.store.settings.showMusicClosed).padding(.leading, 12)
             }
             module("File shelf", "Drop files on the notch, drag them out later, or AirDrop them. Files stay where they are.", app.binding(\.shelf))
@@ -146,6 +163,10 @@ struct SettingsView: View {
                 } else if hub.calendar.access == .notAsked {
                     LabeledContent("Calendar access is needed.") { Button("Allow…") { app.calendar.wrappedValue = true } }
                 }
+                Picker("Start the countdown", selection: app.binding(\.eventLead)) {
+                    ForEach([2, 5, 10, 15, 30, 60], id: \.self) { Text("\($0) minutes before").tag($0) }
+                }
+                .padding(.leading, 12)
                 ForEach(hub.calendar.calendars) { c in
                     Toggle(isOn: Binding(get: { !hub.store.settings.hiddenCalendars.contains(c.id) }, set: { on in
                         if on { hub.store.settings.hiddenCalendars.remove(c.id) } else { hub.store.settings.hiddenCalendars.insert(c.id) }
@@ -173,14 +194,120 @@ struct SettingsView: View {
         }
     }
 
+    private var beside: some View {
+        Group {
+            Section("When nothing else is going on") {
+                Picker("Left of the notch", selection: app.binding(\.restLeft)) { ForEach(RestItem.allCases, id: \.self) { Text($0.title).tag($0) } }
+                Picker("Right of the notch", selection: app.binding(\.restRight)) { ForEach(RestItem.allCases, id: \.self) { Text($0.title).tag($0) } }
+            }
+            Section("Tabs") {
+                let tabs = hub.store.settings.tabs
+                ForEach(tabs, id: \.self) { t in
+                    HStack {
+                        Text(t.title)
+                        Spacer()
+                        Button { move(t, -1) } label: { Image(systemName: "chevron.up") }.disabled(t == tabs.first).accessibilityLabel("Move \(t.title) up")
+                        Button { move(t, 1) } label: { Image(systemName: "chevron.down") }.disabled(t == tabs.last).accessibilityLabel("Move \(t.title) down")
+                    }
+                    .buttonStyle(.borderless)
+                }
+                Picker("Open on", selection: app.binding(\.rememberTab)) {
+                    Text("The tab I used last").tag(true)
+                    Text("The first tab").tag(false)
+                }
+                note("Mirror never opens by itself, so the camera only comes on when you choose it.")
+            }
+        }
+    }
+
+    private func move(_ t: HubTab, _ by: Int) {
+        var tabs = hub.store.settings.tabs
+        guard let i = tabs.firstIndex(of: t), tabs.indices.contains(i + by) else { return }
+        tabs.swapAt(i, i + by)
+        hub.store.settings.tabOrder = HubTab.order(tabs)
+        app.changed()
+    }
+
+    private var look: some View {
+        let s = hub.store.settings
+        return Group {
+            Section {
+                NotchPreview(hub: hub)
+                    .listRowInsets(EdgeInsets())
+                HStack {
+                    note("Changes show in the notch right away.")
+                    Spacer()
+                    Button("Open the Notch") { app.preview() }
+                }
+            }
+            Section("Color") {
+                LabeledContent("Accent") {
+                    HStack(spacing: 8) { ForEach(Accent.allCases, id: \.self) { swatch($0, $0 == s.accent) } }
+                }
+                Toggle("Color the music from its cover", isOn: app.binding(\.coverColors))
+                Toggle("Glow behind the music", isOn: app.binding(\.glow))
+            }
+            Section("Shape") {
+                Picker("Width", selection: app.binding(\.width)) { ForEach(PanelWidth.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+                LabeledContent("Corners") {
+                    Slider(value: app.binding(\.corners), in: Layout.corners) { Text("Corners") } minimumValueLabel: { Text("Square") } maximumValueLabel: { Text("Round") }
+                        .labelsHidden().frame(width: 260)
+                }
+            }
+            Section("Motion") {
+                Picker("Opening and closing", selection: app.binding(\.feel)) { ForEach(Feel.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+                note("With Reduce Motion on in System Settings, the panel fades instead.")
+            }
+        }
+    }
+
+    private func swatch(_ a: Accent, _ on: Bool) -> some View {
+        Button { app.binding(\.accent).wrappedValue = a } label: {
+            Circle().fill(Color(rgb: a.rgb)).frame(width: 18, height: 18)
+                .overlay(Circle().strokeBorder(.black.opacity(0.15)))
+                .padding(3)
+                .overlay(Circle().strokeBorder(Color.primary.opacity(on ? 0.75 : 0), lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .help(a.title)
+        .accessibilityLabel(a.title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     private var opening: some View {
         Section("Opening") {
-            Picker("Open it", selection: app.binding(\.openOn)) { ForEach(OpenOn.allCases, id: \.self) { Text($0.title).tag($0) } }
-            Picker("Show on", selection: app.binding(\.displays)) { ForEach(DisplayChoice.allCases, id: \.self) { Text($0.title).tag($0) } }
-            note("On a display without a notch, point at the middle of the top edge.")
-            Toggle("Open with ⌃⌥N", isOn: app.binding(\.hotkey))
-            if app.hotkeyTaken { note("Another app already uses ⌃⌥N.") }
-            Toggle("Show over full-screen apps", isOn: app.binding(\.overFullScreen))
+            Picker("Open it", selection: app.binding(\.openWith)) { ForEach(OpenOn.allCases, id: \.self) { Text($0.title).tag($0) } }
+            note("On a display without a notch, use the middle of the top edge.")
+            Toggle("Light up when you point at it", isOn: app.binding(\.hoverLight))
+            Toggle("Tap the trackpad lightly too", isOn: app.binding(\.haptics))
+            Toggle("Swipe with two fingers", isOn: app.binding(\.swipes))
+            note("Down opens it, up closes it, sideways changes tabs.")
+            Toggle("Open with a keyboard shortcut", isOn: app.binding(\.hotkey))
+            if hub.store.settings.hotkey {
+                ShortcutRow(app: app)
+                if app.hotkeyTaken && !app.recording { note("Another app already uses \(hub.store.settings.shortcut.title).") }
+            }
+        }
+    }
+
+    private var closing: some View {
+        Group {
+            Section("Closing") {
+                Picker("Close it", selection: app.binding(\.closeOn)) { ForEach(CloseOn.allCases, id: \.self) { Text($0.title).tag($0) } }
+                if hub.store.settings.closeOn == .leave {
+                    LabeledContent("Wait") {
+                        HStack {
+                            Slider(value: app.binding(\.closeDelay), in: 0.1 ... 2) { Text("Wait") }.labelsHidden().frame(width: 200)
+                            Text("\(hub.store.settings.closeDelay.formatted(.number.precision(.fractionLength(1)))) s").monospacedDigit().frame(width: 38, alignment: .trailing)
+                        }
+                    }
+                }
+                note("Clicking the notch again or pressing Esc closes it too.")
+            }
+            Section("Displays") {
+                Picker("Show on", selection: app.binding(\.displays)) { ForEach(DisplayChoice.allCases, id: \.self) { Text($0.title).tag($0) } }
+                Toggle("Show over full-screen apps", isOn: app.binding(\.overFullScreen))
+            }
         }
     }
 
@@ -215,10 +342,111 @@ struct SettingsView: View {
     }
 }
 
+/// The panel in miniature, with your color, width and corners.
+struct NotchPreview: View {
+    let hub: Hub
+
+    var body: some View {
+        let s = hub.store.settings, k = 0.5, w = s.width.points * k, accent = Color(rgb: s.accent.rgb)
+        let music = s.coverColors ? Color(red: 0.92, green: 0.45, blue: 0.40) : accent
+        ZStack(alignment: .top) {
+            LinearGradient(colors: [Color(red: 0.99, green: 0.72, blue: 0.45), Color(red: 0.55, green: 0.32, blue: 0.52)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Capsule().fill(accent.opacity(0.9)).frame(width: 18, height: 9)
+                    Capsule().fill(.white.opacity(0.25)).frame(width: 14, height: 9)
+                    Spacer()
+                    Circle().fill(.white.opacity(0.25)).frame(width: 9, height: 9)
+                }
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(music).frame(width: 56, height: 56)
+                    VStack(alignment: .leading, spacing: 7) {
+                        Capsule().fill(.white.opacity(0.85)).frame(width: 74, height: 6)
+                        Capsule().fill(.white.opacity(0.35)).frame(width: 52, height: 5)
+                        Capsule().fill(.white.opacity(0.2)).frame(height: 4).overlay(alignment: .leading) { Capsule().fill(music).frame(width: 44) }
+                    }
+                }
+            }
+            .padding(EdgeInsets(top: 6, leading: 15, bottom: 12, trailing: 15))
+            .frame(width: w, height: 103, alignment: .top)
+            .background { if s.glow { RadialGradient(colors: [music.opacity(0.32), .clear], center: UnitPoint(x: 0.2, y: 0.65), startRadius: 0, endRadius: 110) } }
+            .background(.black)
+            .clipShape(NotchShape(flare: 4, radius: s.corners * k))
+        }
+        .frame(height: 140)
+        .animation(.spring(response: s.feel.opening.response, dampingFraction: s.feel.opening.damping), value: s)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Shows the shortcut and records a new one.
+struct ShortcutRow: View {
+    let app: AppActions
+    @State private var monitor: Any?
+    @State private var hint = false
+
+    var body: some View {
+        LabeledContent("Shortcut") {
+            HStack {
+                if hint && app.recording { Text("Add ⌘, ⌃ or ⌥").font(.callout).foregroundStyle(.secondary) }
+                Button(app.recording ? "Press the keys…" : app.hub.store.settings.shortcut.title) { app.recording ? stop() : start() }
+                    .accessibilityLabel(app.recording ? "Press the new shortcut, or Escape to cancel" : "Shortcut \(app.hub.store.settings.shortcut.title), click to change")
+                if app.hub.store.settings.shortcut != .standard && !app.recording {
+                    Button("Reset") { app.binding(\.shortcut).wrappedValue = .standard }
+                }
+            }
+        }
+        .onDisappear { stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
+    }
+
+    private func start() {
+        hint = false
+        app.recording = true
+        app.changed()
+        // Only this window's own key presses, only until one is recorded.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            MainActor.assumeIsolated {
+                if e.keyCode == 53 && e.modifierFlags.isDisjoint(with: [.command, .control, .option]) { stop(); return }
+                let new = Shortcut(event: e)
+                guard new.usable else { hint = true; return }
+                app.hub.store.settings.shortcut = new
+                stop()
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        guard app.recording else { return }
+        app.recording = false
+        app.changed()
+    }
+}
+
+extension NSEvent.ModifierFlags {
+    private static let pairs: [(NSEvent.ModifierFlags, UInt32)] = [(.command, 0x100), (.shift, 0x200), (.option, 0x800), (.control, 0x1000)]
+    /// To and from the modifier bits Carbon uses for shortcuts.
+    var carbon: UInt32 { Self.pairs.reduce(0) { contains($1.0) ? $0 | $1.1 : $0 } }
+    init(carbon: UInt32) { self = Self.pairs.reduce([]) { carbon & $1.1 != 0 ? $0.union($1.0) : $0 } }
+}
+
+extension Shortcut {
+    init(event e: NSEvent) {
+        let names: [UInt16: String] = [49: "Space", 36: "Return", 48: "Tab", 51: "Delete", 117: "Forward Delete", 53: "Esc", 123: "←", 124: "→", 125: "↓", 126: "↑",
+                                       115: "Home", 119: "End", 116: "Page Up", 121: "Page Down", 122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7",
+                                       100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20"]
+        let plain = e.characters(byApplyingModifiers: [])?.uppercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)) ?? ""
+        self.init(key: UInt32(e.keyCode), modifiers: e.modifierFlags.carbon, label: names[e.keyCode] ?? plain)
+    }
+}
+
 /// Windows follow light and dark; the amber needs to be deeper on white.
 struct WindowTint: ViewModifier {
     @Environment(\.colorScheme) private var scheme
-    func body(content: Content) -> some View { content.tint(scheme == .dark ? Theme.accent : Theme.accentDeep) }
+    func body(content: Content) -> some View { content.tint(scheme == .dark ? Theme.brand : Theme.accentDeep) }
 }
 
 /// A switch in Notchsill's amber, read by VoiceOver as a standard switch.
@@ -268,8 +496,8 @@ struct WelcomeView: View {
             HStack(spacing: 12) {
                 Image(systemName: "cursorarrow.motionlines").font(.system(size: 20)).modifier(TintText()).frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(hasNotch ? "Try it: point at the notch" : "Try it: point at the middle of the top edge").fontWeight(.semibold)
-                    Text(hasNotch ? "On displays without a notch, point at the middle of the top edge. Or press ⌃⌥N." : "Move the pointer all the way up. Or press ⌃⌥N.")
+                    Text(hasNotch ? "Try it: click the notch" : "Try it: click the middle of the top edge").fontWeight(.semibold)
+                    Text(hasNotch ? "It lights up when you point at it. On displays without a notch, click the middle of the top edge. Or press \(app.hub.store.settings.shortcut.title)." : "Move the pointer all the way up and it lights up. Or press \(app.hub.store.settings.shortcut.title).")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -312,5 +540,5 @@ struct WelcomeView: View {
 
 struct TintText: ViewModifier {
     @Environment(\.colorScheme) private var scheme
-    func body(content: Content) -> some View { content.foregroundStyle(scheme == .dark ? Theme.accent : Theme.accentDeep) }
+    func body(content: Content) -> some View { content.foregroundStyle(scheme == .dark ? Theme.brand : Theme.accentDeep) }
 }

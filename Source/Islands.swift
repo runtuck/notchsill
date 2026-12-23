@@ -3,19 +3,22 @@
 
 import AppKit
 import Observation
+import QuartzCore
 import SwiftUI
 
 @MainActor @Observable
 final class IslandModel {
     var screen: ScreenInfo
     var open = false
+    /// The pointer is on the closed notch.
+    var hovering = false
     var activity: Activity = .none
-    var size: CGSize
+    /// What is drawn beside the notch: stays while the wings slide back in.
+    var shown: Activity = .none
+    /// The open panel's content exists: from the moment you point at the notch until it has closed again.
+    var mounted = false
 
-    init(screen: ScreenInfo) {
-        self.screen = screen
-        size = Layout.closedSize(screen, .none)
-    }
+    init(screen: ScreenInfo) { self.screen = screen }
 }
 
 final class IslandPanel: NSPanel {
@@ -30,16 +33,111 @@ final class IslandPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onCancel() }
 }
 
-/// Holds the SwiftUI view, and does the pointer and drop handling itself so both also work while the notch is closed.
+/// Draws the notch and handles the pointer and drops itself, so both also work while the notch is closed.
+///
+/// Everything is laid out once on a still canvas (`Layout.canvas`). Only the black shape, the mask over the content and the
+/// content's scale and opacity move, set directly on layers once per screen refresh, so nothing is laid out again mid-motion.
 final class IslandContainer: NSView {
     weak var island: Island?
     private var area: NSTrackingArea?
+    private let shape = CAShapeLayer()
+    private let light = CALayer()
+    private let cut = CAShapeLayer()
+    private let clip = NSView()
+    private let closedBox = NSView()
+    private let openBox = NSView()
+    /// In screen coordinates.
+    private(set) var canvas = CGRect.zero
+
+    func build(closed: NSView, open: NSView) {
+        for v in [self, clip, closedBox, openBox] { v.wantsLayer = true }
+        autoresizesSubviews = false
+        shape.fillColor = .black
+        shape.shadowColor = .black
+        shape.shadowRadius = 11
+        shape.shadowOffset = CGSize(width: 0, height: -5)
+        light.cornerCurve = .continuous
+        layer?.addSublayer(shape)
+        clip.layer?.mask = cut
+        for (box, view) in [(closedBox, closed), (openBox, open)] {
+            view.autoresizingMask = [.width, .height]
+            view.frame = box.bounds
+            box.addSubview(view)
+            box.autoresizingMask = [.width, .height]
+            box.frame = clip.bounds
+            clip.addSubview(box)
+        }
+        addSubview(clip)
+        layer?.addSublayer(light)
+        shape.zPosition = -1
+        light.zPosition = 1
+    }
+
+    func setCanvas(_ r: CGRect) {
+        canvas = r
+        place()
+    }
+
+    /// Keeps the canvas still on the screen, whatever the window around it does.
+    func place() {
+        guard let window else { return }
+        let r = CGRect(x: canvas.minX - window.frame.minX, y: canvas.minY - window.frame.minY, width: canvas.width, height: canvas.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if clip.frame != r { clip.frame = r }
+        shape.frame = r
+        cut.frame = clip.bounds
+        CATransaction.commit()
+    }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        for l in [shape, cut, light] { l.contentsScale = window?.backingScaleFactor ?? 2 }
+    }
+
+    func draw(_ m: NotchMotion, accent: CGColor) {
+        let p = m.pose, h = canvas.height, mid = canvas.width / 2
+        // Measured down from the top edge of the screen, then turned the way layers count.
+        var turn = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: h)
+        let path = NotchShape(flare: p.flare, radius: p.radius).path(in: CGRect(x: mid - p.width / 2, y: 0, width: p.width, height: p.height)).cgPath.copy(using: &turn)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shape.path = path
+        cut.path = path
+        shape.opacity = Float(m.shade)
+        shape.shadowPath = path
+        shape.shadowOpacity = Float(0.45 * min(max(p.out, 0), 1))
+        fade(closedBox, m.besideOpacity)
+        fade(openBox, m.contentOpacity)
+        let k = m.contentScale
+        openBox.layer?.sublayerTransform = k == 1 ? CATransform3DIdentity
+            : CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(mid, h, 0), k, k, 1), -mid, -h, 0)
+        let w = 12 + 18 * p.light
+        light.bounds = CGRect(x: 0, y: 0, width: w, height: 3)
+        light.cornerRadius = 1.5
+        light.position = CGPoint(x: shape.frame.minX + mid, y: shape.frame.minY + h - p.height + 5)
+        light.backgroundColor = accent
+        light.opacity = Float(p.light)
+        CATransaction.commit()
+    }
+
+    private func fade(_ v: NSView, _ a: Double) {
+        if v.isHidden != (a <= 0.004) { v.isHidden = a <= 0.004 }
+        v.alphaValue = a
+    }
+
+    /// Builds and lays out the panel's content now, so the first frames of the opening aren't spent on it.
+    func warm() { openBox.subviews.first?.layoutSubtreeIfNeeded() }
 
     /// Where the black shape is (or is heading), a little larger so its edge isn't twitchy.
     var hot: NSRect {
-        guard let island else { return bounds }
-        let s = island.model.size
-        return NSRect(x: bounds.midX - s.width / 2, y: bounds.maxY - s.height, width: s.width, height: s.height).insetBy(dx: -4, dy: -4).intersection(bounds)
+        guard let island, let window else { return bounds }
+        return window.convertFromScreen(island.shapeOnScreen).insetBy(dx: -4, dy: -4).intersection(bounds)
     }
 
     override func updateTrackingAreas() {
@@ -53,12 +151,17 @@ final class IslandContainer: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { island?.pointer(inside: true) }
     override func mouseExited(with event: NSEvent) { island?.pointer(inside: false) }
-    override func mouseDown(with event: NSEvent) { island?.clicked() }
+    // The second click of a double click must not close what the first one opened.
+    override func mouseDown(with event: NSEvent) { if event.clickCount == 1 { island?.clicked() } }
+    override func scrollWheel(with event: NSEvent) { if island?.swiped(event) != true { super.scrollWheel(with: event) } }
 
-    // While closed, every click opens the panel; while open, the views get them.
+    // While closed, every click opens the panel. While open, the views get them, except on the notch itself.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let island else { return nil }
-        return island.model.open ? super.hitTest(point) : (NSPointInRect(convert(point, from: superview), bounds) ? self : nil)
+        let p = convert(point, from: superview)
+        guard island.model.open else { return hot.contains(p) ? self : nil }
+        if island.notchOnScreen.contains(window?.convertPoint(toScreen: convert(p, to: nil)) ?? .zero) { return self }
+        return super.hitTest(point)
     }
 
     // MARK: Drops
@@ -71,7 +174,7 @@ final class IslandContainer: NSView {
     private func overAirDrop(_ info: NSDraggingInfo) -> Bool {
         guard let island, island.model.open, island.hub.tab == .shelf else { return false }
         let p = convert(info.draggingLocation, from: nil)
-        let x = bounds.midX - island.model.size.width / 2
+        let x = hot.minX + 4
         return p.x >= x && p.x <= x + ShelfView.airDropEdge && p.y < bounds.maxY - Layout.strip(island.model.screen)
     }
 
@@ -124,25 +227,39 @@ enum DropReader {
 
 /// One display's panel.
 @MainActor
-final class Island {
+final class Island: NSObject {
     let hub: Hub
     let model: IslandModel
     let panel: IslandPanel
     private let container = IslandContainer()
     private unowned let owner: Islands
+    private var motion: NotchMotion
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var overdue: DispatchWorkItem?
     private var hover: DispatchWorkItem?
-    private var settle: DispatchWorkItem?
     private var watch: Timer?
+    private var elsewhere: Any?
     /// Opened with the keyboard: stays until Esc, a click elsewhere, or the pointer comes and goes.
     private var byKey = false
-    private var inside = false
+    /// One swipe does one thing.
+    private var swipe = CGSize.zero
+    private var swipeDone = true
     private let born = ProcessInfo.processInfo.systemUptime
+    #if UITEST
+    var frames: [(CFTimeInterval, Pose)] = []
+    var stage: NSView { container }
+    #endif
+
+    private var settings: AppSettings { hub.store.settings }
 
     init(screen: ScreenInfo, hub: Hub, owner: Islands) {
         self.hub = hub
         self.owner = owner
         model = IslandModel(screen: screen)
+        motion = NotchMotion(Layout.pose(screen, .none, open: false, hover: false))
         panel = IslandPanel(contentRect: Layout.closedFrame(screen, .none), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init()
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -160,15 +277,17 @@ final class Island {
         panel.onKey = { [weak self] e in self?.key(e) ?? false }
         panel.onCancel = { [weak self] in self?.close() }
 
-        let host = FirstMouseHost(rootView: IslandView(hub: hub, model: model))
-        host.sizingOptions = []
-        host.safeAreaRegions = []
-        host.autoresizingMask = [.width, .height]
         container.island = self
         panel.contentView = container
-        host.frame = container.bounds
-        container.addSubview(host)
+        container.build(closed: host(ClosedStage(hub: hub, model: model)), open: host(OpenStage(hub: hub, model: model)))
         container.registerForDraggedTypes(DropReader.types)
+    }
+
+    private func host<V: View>(_ v: V) -> NSView {
+        let h = FirstMouseHost(rootView: v)
+        h.sizingOptions = []
+        h.safeAreaRegions = []
+        return h
     }
 
     // MARK: Showing
@@ -180,8 +299,8 @@ final class Island {
 
     func discard() {
         hover?.cancel()
-        settle?.cancel()
-        watch?.invalidate()
+        stopLink()
+        stopWatch()
         if model.open { model.open = false; owner.panelClosed() }
         container.island = nil
         panel.onKey = { _ in false }
@@ -190,11 +309,14 @@ final class Island {
         panel.close()
     }
 
-    var targetFrame: NSRect { model.open ? Layout.openFrame(model.screen) : Layout.closedFrame(model.screen, model.activity) }
+    /// The window is just the closed notch at rest, and has the open panel's room while anything is out or moving.
+    var targetFrame: NSRect {
+        model.open || model.hovering || link != nil ? Layout.openFrame(model.screen, width: settings.width.points) : Layout.closedFrame(model.screen, model.activity)
+    }
 
     /// On screen, where it should be. Asked of the window server, because after sleep AppKit can believe a lost window is fine.
     var healthy: Bool {
-        guard panel.isVisible, settle != nil || Layout.same(panel.frame, targetFrame) else { return false }
+        guard panel.isVisible, Layout.same(panel.frame, targetFrame) else { return false }
         // The window server needs a moment to put a new window up.
         guard ProcessInfo.processInfo.systemUptime - born > 0.5 else { return true }
         guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(panel.windowNumber)) as? [[String: Any]])?.first else { return false }
@@ -207,6 +329,7 @@ final class Island {
         model.screen = screen
         if moved {
             if model.open { close() }
+            model.hovering = false
             apply(animated: false)
         }
     }
@@ -214,43 +337,130 @@ final class Island {
     func update(activity: Activity) {
         guard activity != model.activity else { return }
         model.activity = activity
-        if !model.open { apply(animated: true) }
+        apply(animated: true)
     }
 
-    /// Moves to the size the state calls for. The window first grows to fit both sizes, the shape animates inside it, and then
-    /// the window shrinks to exactly the shape, so it never covers more of the screen than you can see.
+    /// A setting changed: the new size, corners or color show right away, even while open.
+    func restyle() { apply(animated: true) }
+
+    /// The black shape's size for where it is heading, on the screen.
+    var shapeOnScreen: NSRect {
+        let p = motion.target, s = model.screen
+        return NSRect(x: Layout.centerX(s) - p.width / 2, y: s.frame.maxY - p.height, width: p.width, height: p.height)
+    }
+
+    /// The camera housing, or the same place on a display without one: clicking it closes the open panel.
+    var notchOnScreen: NSRect {
+        let s = model.screen, w = s.notch?.width ?? Layout.edgeWidth
+        return NSRect(x: Layout.centerX(s) - w / 2, y: s.frame.maxY - Layout.strip(s), width: w, height: Layout.strip(s) + 2)
+    }
+
+    /// Heads for the look the state calls for. The window takes its full size before anything moves and gives it back when
+    /// everything has stopped, and the canvas stays put on the screen through both.
     private func apply(animated: Bool) {
-        let target = targetFrame
-        let size = model.open ? Layout.openSize(model.screen) : Layout.closedSize(model.screen, model.activity)
-        settle?.cancel()
-        settle = nil
-        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        guard animated, size != model.size else {
-            model.size = size
-            panel.setFrame(target, display: true)
-            container.updateTrackingAreas()
+        let s = settings
+        let pose = Layout.pose(model.screen, model.activity, open: model.open, hover: model.hovering, light: s.hoverLight, width: s.width.points, corners: s.corners)
+        if model.activity != .none && !model.open { model.shown = model.activity }
+        if model.open || model.hovering { model.mounted = true }
+        let canvas = Layout.canvas(model.screen, width: s.width.points)
+        if canvas != container.canvas { container.setCanvas(canvas) }
+        guard animated else {
+            stopLink()
+            motion.jump(to: pose)
+            settle()
             return
         }
-        let both = target.union(panel.frame)
-        if panel.frame != both { panel.setFrame(both, display: true) }
-        withAnimation(still ? .linear(duration: 0.12) : .spring(response: model.open ? 0.36 : 0.30, dampingFraction: model.open ? 0.80 : 0.92)) { model.size = size }
+        guard pose != motion.target else { container.draw(motion, accent: accent); return }
+        startLink()
+        fit()
+        if model.open { container.warm() }
+        motion.aim(at: pose, feel: s.feel, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        container.draw(motion, accent: accent)
         container.updateTrackingAreas()
+    }
+
+    private var accent: CGColor { CGColor(srgbRed: settings.accent.rgb[0], green: settings.accent.rgb[1], blue: settings.accent.rgb[2], alpha: 1) }
+
+    private func fit() {
+        if panel.frame != targetFrame { panel.setFrame(targetFrame, display: true) }
+        container.place()
+    }
+
+    private func settle() {
+        fit()
+        if !model.open {
+            if !model.hovering { model.mounted = false }
+            model.shown = model.activity
+            // Gives the keyboard back. Only now: hiding the window for an instant would show in the middle of the closing.
+            if panel.isKeyWindow { panel.orderOut(nil); panel.orderFrontRegardless() }
+        }
+        container.draw(motion, accent: accent)
+        container.updateTrackingAreas()
+    }
+
+    // MARK: The clock
+
+    private func startLink() {
+        overdue?.cancel()
+        // A display that is asleep never ticks: don't wait for it forever.
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.settle = nil
-                if self.panel.frame != self.targetFrame { self.panel.setFrame(self.targetFrame, display: true) }
-                self.container.updateTrackingAreas()
+                guard let self, self.link != nil else { return }
+                self.stopLink()
+                self.motion.finish()
+                self.settle()
             }
         }
-        settle = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (still ? 0.15 : 0.55), execute: work)
+        overdue = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+        guard link == nil else { return }
+        last = 0
+        let l = container.displayLink(target: self, selector: #selector(tick))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
     }
+
+    private func stopLink() {
+        overdue?.cancel()
+        overdue = nil
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        // Aimed at when the frame will be seen, not at when this ran, so a late callback doesn't show as a wobble.
+        let now = l.targetTimestamp
+        motion.step(last == 0 ? l.duration : now - last)
+        last = now
+        #if UITEST
+        frames.append((CACurrentMediaTime(), motion.pose))
+        #endif
+        if motion.moving {
+            container.draw(motion, accent: accent)
+        } else {
+            stopLink()
+            settle()
+        }
+    }
+
+    #if SNAPSHOT
+    /// Moves on by hand, for pictures of the motion without a screen.
+    func advance(_ dt: Double) {
+        overdue?.cancel()
+        link?.isPaused = true
+        motion.step(dt)
+        if motion.moving { container.draw(motion, accent: accent) } else { stopLink(); settle() }
+    }
+    var stage: IslandContainer { container }
+    var pose: Pose { motion.pose }
+    #endif
 
     // MARK: Opening and closing
 
     func open(key: Bool = false) {
         hover?.cancel()
+        hover = nil
         if !model.open {
             owner.closeAll(except: self)
             hub.opened()
@@ -265,73 +475,123 @@ final class Island {
 
     func close() {
         hover?.cancel()
+        hover = nil
         guard model.open else { return }
-        watch?.invalidate()
-        watch = nil
         byKey = false
         model.open = false
+        // Closed with the pointer still on the notch: it stays lit, ready to open again.
+        model.hovering = notchOnScreen.contains(NSEvent.mouseLocation)
+        if !model.hovering { stopWatch() }
         apply(animated: true)
-        if panel.isKeyWindow { panel.orderOut(nil); panel.orderFrontRegardless() }
         owner.panelClosed()
     }
 
     var holding: Bool { owner.menuOpen || hub.draggingOut || hub.dropTarget }
 
+    /// Stays when the pointer leaves: opened with the keyboard, or because you chose to close it yourself.
+    private var staying: Bool { byKey || settings.closeOn == .click }
+
     private var pointerIsInside: Bool {
-        let p = NSEvent.mouseLocation
-        let s = model.size, f = panel.frame
         // The very top row of pixels reports a y equal to the display's top edge, which a rect doesn't contain.
-        return NSRect(x: f.midX - s.width / 2, y: f.maxY - s.height, width: s.width, height: s.height + 2).insetBy(dx: -6, dy: -6).contains(p)
+        var r = shapeOnScreen.insetBy(dx: -6, dy: -6)
+        r.size.height += 2
+        return r.contains(NSEvent.mouseLocation)
     }
 
     func pointer(inside now: Bool) {
-        inside = now
         hover?.cancel()
+        hover = nil
         if now {
             if model.open { byKey = false; return }
             // Not while a button is down: that's a window or a selection being dragged past.
-            guard hub.store.settings.openOn == .hover, NSEvent.pressedMouseButtons == 0 else { return }
-            schedule(after: model.screen.notch == nil ? 0.22 : 0.09) { [weak self] in
+            guard !model.hovering, NSEvent.pressedMouseButtons == 0 else { return }
+            model.hovering = true
+            apply(animated: true)
+            startWatch()
+            if settings.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+            guard settings.openWith == .hover else { return }
+            schedule(after: model.screen.notch == nil ? 0.22 : 0.12) { [weak self] in
                 guard let self, self.pointerIsInside, NSEvent.pressedMouseButtons == 0 else { return }
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 self.open()
             }
-        } else if model.open && !byKey {
+        } else if model.open {
             closeSoon()
+        } else {
+            unhover()
         }
     }
 
-    func closeSoon(after: Double = 0.28) {
-        schedule(after: after) { [weak self] in
-            guard let self, self.model.open, !self.holding, !self.byKey, !self.pointerIsInside else { return }
+    private func unhover() {
+        guard model.hovering, !model.open else { return }
+        model.hovering = false
+        stopWatch()
+        apply(animated: true)
+    }
+
+    func closeSoon(after: Double? = nil) {
+        // After a drop it always closes by itself: you never clicked to open it.
+        let own = after != nil
+        guard model.open, !(own ? byKey : staying) else { return }
+        schedule(after: after ?? settings.closeDelay) { [weak self] in
+            guard let self, self.model.open, !self.holding, !(own ? self.byKey : self.staying), !self.pointerIsInside else { return }
             self.close()
         }
     }
 
-    func clicked() {
-        guard !model.open else { return }
-        open()
+    func clicked() { if model.open { close() } else { open() } }
+
+    /// Two fingers on a trackpad: down opens, up closes, sideways changes tabs. Returns whether it was for us.
+    func swiped(_ e: NSEvent) -> Bool {
+        guard settings.swipes, e.hasPreciseScrollingDeltas else { return false }
+        if e.phase == .began || e.phase == .mayBegin { swipe = .zero; swipeDone = false }
+        guard !swipeDone, e.phase != [] else { return true }
+        // The way the fingers move, whichever way you have scrolling set.
+        let way: CGFloat = e.isDirectionInvertedFromDevice ? 1 : -1
+        swipe.width += e.scrollingDeltaX * way
+        swipe.height += e.scrollingDeltaY * way
+        if abs(swipe.height) > 26, abs(swipe.height) > abs(swipe.width) * 1.5 {
+            if swipe.height > 0, !model.open { swipeDone = true; open() } else if swipe.height < 0, model.open { swipeDone = true; close() }
+        } else if model.open, abs(swipe.width) > 44, abs(swipe.width) > abs(swipe.height) * 1.5 {
+            swipeDone = true
+            hub.step(swipe.width < 0 ? 1 : -1)
+        }
+        return true
     }
 
     private func schedule(after: Double, _ body: @escaping @MainActor () -> Void) {
         hover?.cancel()
-        let work = DispatchWorkItem { MainActor.assumeIsolated { body() } }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.hover = nil; body() } }
         hover = work
         DispatchQueue.main.asyncAfter(deadline: .now() + after, execute: work)
     }
 
-    /// Only while open: catches a pointer that left without macOS saying so.
+    /// Only while lit or open: catches a pointer that left without macOS saying so, and a click in another app.
     private func startWatch() {
+        if elsewhere == nil {
+            elsewhere = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.model.open, !self.holding, !self.pointerIsInside else { return }
+                    self.close()
+                }
+            }
+        }
         watch?.invalidate()
         let t = Timer(timeInterval: 0.8, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.model.open, !self.byKey, !self.holding, !self.pointerIsInside else { return }
-                self.close()
+                guard let self, !self.pointerIsInside else { return }
+                if !self.model.open { self.unhover() } else if self.hover == nil, !self.holding { self.closeSoon() }
             }
         }
         t.tolerance = 0.2
         RunLoop.main.add(t, forMode: .common)
         watch = t
+    }
+
+    private func stopWatch() {
+        watch?.invalidate()
+        watch = nil
+        if let elsewhere { NSEvent.removeMonitor(elsewhere) }
+        elsewhere = nil
     }
 
     private func key(_ e: NSEvent) -> Bool {
@@ -479,7 +739,7 @@ final class Islands {
 
     func settingsChanged() {
         let s = hub.store.settings
-        islands.values.forEach { WindowRules.configurePanel($0.panel, overFullScreen: s.overFullScreen) }
+        islands.values.forEach { WindowRules.configurePanel($0.panel, overFullScreen: s.overFullScreen); $0.restyle() }
         reconcile()
         watchDrags(s.shelf && s.growOnDrag)
     }

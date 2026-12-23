@@ -2,6 +2,7 @@
 
 import AppKit
 import Observation
+import SwiftUI
 
 @MainActor @Observable
 final class Hub {
@@ -12,6 +13,7 @@ final class Hub {
     let calendar = CalendarModel()
     let shelf: ShelfModel
     let mirror = MirrorModel()
+    let battery = Battery()
 
     var tab: HubTab = .home
     /// A file is being dragged somewhere on screen.
@@ -28,6 +30,14 @@ final class Hub {
     init(store: Store) {
         self.store = store
         shelf = ShelfModel(store: store)
+        Theme.hub = self
+    }
+
+    var accent: Color { Color(rgb: store.settings.accent.rgb) }
+    /// The bars, the progress bar and the glow: the cover's own color, or your accent.
+    var musicColor: NSColor {
+        let c = store.settings.accent.rgb
+        return store.settings.coverColors ? player.tint : NSColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1)
     }
 
     func start() {
@@ -41,14 +51,16 @@ final class Hub {
         let s = store.settings
         player.set(on: s.music)
         levels.set(on: s.levels)
-        calendar.set(on: s.calendar, hidden: s.hiddenCalendars)
+        calendar.set(on: s.calendar, hidden: s.hiddenCalendars, lead: TimeInterval(s.eventLead * 60))
+        battery.set(on: s.showsBattery)
         if !s.mirror { mirror.stop() }
         if !s.tabs.contains(tab), let first = s.tabs.first { tab = first }
     }
 
     var activity: Activity {
         Activity.pick(dragging: dragging && store.settings.shelf && store.settings.growOnDrag, level: levels.shown?.kind,
-                      eventSoon: calendar.soon != nil, playing: player.playing && store.settings.showMusicClosed)
+                      eventSoon: calendar.soon != nil, playing: player.playing && store.settings.showMusicClosed,
+                      title: store.settings.showTitle, rest: store.settings.resting)
     }
 
     /// The panel opened on one display.
@@ -62,7 +74,7 @@ final class Hub {
     func closed() {
         audio.set(on: false)
         mirror.stop()
-        if tab == .mirror { tab = store.settings.tabs.first ?? .home }
+        if tab == .mirror || !store.settings.rememberTab { tab = store.settings.tabs.first(where: { $0 != .mirror }) ?? store.settings.tabs.first ?? .home }
     }
 
     func show(_ t: HubTab) {

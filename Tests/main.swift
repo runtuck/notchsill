@@ -21,7 +21,7 @@ let laptop = ScreenInfo(id: 1, frame: CGRect(x: 0, y: 0, width: 1800, height: 11
 let below = ScreenInfo(id: 1, frame: CGRect(x: 386, y: -1169, width: 1800, height: 1169), notch: CGRect(x: 1177, y: -38, width: 221, height: 38), menuBarHeight: 39)
 let external = ScreenInfo(id: 2, frame: CGRect(x: 1800, y: 200, width: 2560, height: 1440), notch: nil, menuBarHeight: 30)
 let left = ScreenInfo(id: 3, frame: CGRect(x: -1080, y: -400, width: 1080, height: 1920), notch: nil, menuBarHeight: 24)
-let every: [Activity] = [.none, .dropHint, .level(.volume), .level(.brightness), .event, .media]
+let every: [Activity] = [.none, .dropHint, .level(.volume), .level(.brightness), .event, .media, .song, .rest]
 
 do {
     let f = CGRect(x: 0, y: 0, width: 1512, height: 982)
@@ -73,6 +73,93 @@ do {
     check(Activity.pick(dragging: false, level: nil, eventSoon: true, playing: true) == .event, "then the next event")
     check(Activity.pick(dragging: false, level: nil, eventSoon: false, playing: true) == .media, "then music")
     check(Activity.pick(dragging: false, level: nil, eventSoon: false, playing: false) == .none, "else nothing")
+}
+
+// MARK: - Motion
+
+do {
+    check(Activity.pick(dragging: false, level: nil, eventSoon: false, playing: true, title: true, rest: true) == .song, "music with its title")
+    check(Activity.pick(dragging: false, level: nil, eventSoon: false, playing: false, title: true, rest: true) == .rest, "quiet items last")
+
+    for s in [laptop, below, external, left] {
+        for w in PanelWidth.allCases.map(\.points) {
+            let c = Layout.canvas(s, width: w), f = Layout.openFrame(s, width: w)
+            check(c.midX == Layout.centerX(s) && c.maxY == s.frame.maxY, "the canvas is centered on the notch of display \(s.id)")
+            check(abs(c.minX - f.minX) <= 1 && c.size == f.size, "and the window covers it at \(w)")
+            for a in every {
+                for hover in [false, true] {
+                    let p = Layout.pose(s, a, open: false, hover: hover, width: w)
+                    check(p.width < c.width && p.height < 60, "\(a) fits on the canvas")
+                    check(p.light == (hover ? 1 : 0), "lit only under the pointer")
+                    if hover { check(p.height > Layout.pose(s, a, open: false, hover: false).height, "\(a) swells under the pointer") }
+                    check(Layout.pose(s, a, open: false, hover: true, light: false) == Layout.pose(s, a, open: false, hover: false), "no hint when it's off")
+                }
+            }
+        }
+    }
+
+    for feel in Feel.allCases {
+        for s in [laptop, external] {
+            let rest = Layout.pose(s, .none, open: false, hover: false), open = Layout.pose(s, .none, open: true, hover: false, width: 760)
+            let room = Layout.canvas(s, width: 760)
+            var m = NotchMotion(rest)
+            check(!m.moving && m.shade < 0.02, "clear at rest")
+            m.aim(at: open, feel: feel)
+            check(m.pose.width == rest.width && m.shade == 1, "starts from exactly the notch")
+            var time = 0.0, last = m.pose
+            while m.moving && time < 5 {
+                m.step(1.0 / 120)
+                time += 1.0 / 120
+                let p = m.pose
+                check(p.width < room.width && p.height < room.height, "\(feel) stays inside the window")
+                check(abs(p.width - last.width) < 45, "\(feel) never jumps")
+                last = p
+            }
+            check(time < 1.6 && m.pose == open && m.contentOpacity == 1 && m.contentScale == 1, "\(feel) arrives in \(time) s")
+            m.aim(at: rest, feel: feel)
+            time = 0
+            while m.moving && time < 5 { m.step(1.0 / 120); time += 1.0 / 120; check(m.pose.width >= 1 && m.pose.height >= 1, "never inside out") }
+            check(time < 1.4 && m.pose == rest && m.shade < 0.02, "\(feel) goes back into the notch in \(time) s")
+        }
+    }
+
+    // Changing its mind halfway: carries on from where it is, with the speed it has.
+    let rest = Layout.pose(laptop, .none, open: false, hover: false), open = Layout.pose(laptop, .none, open: true, hover: false)
+    var m = NotchMotion(rest)
+    m.aim(at: open, feel: .smooth)
+    for _ in 0 ..< 12 { m.step(1.0 / 120) }
+    let mid = m.pose
+    m.aim(at: rest, feel: .smooth)
+    check(m.pose.width == mid.width && m.pose.height == mid.height, "turning around doesn't jump")
+    m.step(1.0 / 120)
+    check(m.pose.width > mid.width, "it slows down before it turns")
+
+    // The same path at 60 and 120 frames a second, and after a hiccup.
+    var a = NotchMotion(rest), b = NotchMotion(rest)
+    a.aim(at: open, feel: .bouncy); b.aim(at: open, feel: .bouncy)
+    for _ in 0 ..< 20 { a.step(1.0 / 120) }
+    for _ in 0 ..< 10 { b.step(1.0 / 60) }
+    check(abs(a.pose.width - b.pose.width) < 0.001 && abs(a.pose.height - b.pose.height) < 0.001, "frame rate doesn't change the motion")
+    a = NotchMotion(rest)
+    a.aim(at: open, feel: .smooth)
+    a.step(0.5)
+    check(a.pose.width < 400, "a pause doesn't skip the opening")
+    a = NotchMotion(rest)
+    a.aim(at: open, feel: .bouncy, reduceMotion: true)
+    check(a.pose.width == open.width && a.contentOpacity == 0 && a.moving, "Reduce Motion: there at once, content fades in")
+    a.finish()
+    check(a.pose == open && !a.moving, "finish")
+}
+
+// MARK: - Choices
+
+do {
+    let k = Shortcut.standard
+    check(k.title == "⌃⌥N" && k.usable, "the standard shortcut")
+    check(Shortcut(key: 40, modifiers: 0x1B00, label: "K").title == "⌃⌥⇧⌘K", "marks in macOS's order")
+    check(!Shortcut(key: 0, modifiers: 0, label: "A").usable && !Shortcut(key: 0, modifiers: 0x200, label: "A").usable, "a plain or shifted letter isn't a shortcut")
+    check(Shortcut(key: 97, modifiers: 0, label: "F6").usable && !Shortcut(key: 45, modifiers: 0x1800, label: "").usable && !Shortcut(key: 900, modifiers: 0x1800, label: "N").usable, "function keys are, nonsense isn't")
+    check(HubTab.order([.mirror, .mirror]) == [.mirror, .home, .shelf] && HubTab.order([]) == [.home, .shelf, .mirror], "tab order is always complete")
 }
 
 // MARK: - Now playing
@@ -227,7 +314,11 @@ MainActor.assumeIsolated {
     check(s.loadShelf() == nil, "a broken shelf file is reported, not treated as empty")
     try! Data(#"{"music":false,"openOn":"telepathy","displays":3,"calendar":true,"new":1}"#.utf8).write(to: s.url)
     let p = Store(folder: dir).settings
-    check(!p.music && p.calendar && p.openOn == .hover && p.displays == .all, "unknown values fall back one by one")
+    try! Data(#"{"openOn":"hover","closeDelay":-4,"corners":900,"eventLead":0,"tabOrder":["shelf","shelf"],"feel":"wobbly","accent":"blue","shortcut":{"key":0,"modifiers":0,"label":"A"}}"#.utf8).write(to: s.url)
+    let o = Store(folder: dir).settings
+    check(o.openWith == .click, "settings from 1.0 move to click to open")
+    check(o.closeDelay == 0.1 && o.corners == 34 && o.eventLead == 1 && o.feel == .smooth && o.accent == .blue && o.shortcut == .standard && o.tabs == [.shelf, .home, .mirror], "out-of-range choices are put right")
+    check(!p.music && p.calendar && p.openWith == .click && p.displays == .all, "unknown values fall back one by one")
     try! Data("not json".utf8).write(to: s.url)
     let b = Store(folder: dir)
     check(b.settings == AppSettings() && b.fileError != nil, "a broken file starts fresh and says so")
@@ -240,6 +331,9 @@ MainActor.assumeIsolated {
     check(r.fileError != nil, "an unreadable file is reported")
     chmod(s.url.path, 0o600)
     check((try? String(contentsOf: s.url, encoding: .utf8)) == "{}", "and never overwritten")
+
+    let quarter = DayEvent(id: "q", title: "q", start: noon.addingTimeInterval(900), end: noon.addingTimeInterval(1800), allDay: false, color: [], join: nil)
+    check(Agenda.soon([quarter], now: noon, dismissed: []) == nil && Agenda.soon([quarter], now: noon, dismissed: [], lead: 900) == quarter, "the countdown starts when you choose")
 
     var t = AppSettings()
     check(t.tabs == [.home, .shelf, .mirror], "tabs")

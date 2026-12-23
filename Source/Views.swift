@@ -5,9 +5,11 @@ import SwiftUI
 
 enum Theme {
     /// Lamplight on a window sill.
-    static let accent = Color(red: 0xFF / 255, green: 0xB2 / 255, blue: 0x3E / 255)
-    static let accentNS = NSColor(srgbRed: 0xFF / 255, green: 0xB2 / 255, blue: 0x3E / 255, alpha: 1)
-    /// The accent, dark enough for text and controls on a light window.
+    static let brand = Color(red: 0xFF / 255, green: 0xB2 / 255, blue: 0x3E / 255)
+    /// The highlight color you picked for the notch.
+    @MainActor static weak var hub: Hub?
+    @MainActor static var accent: Color { hub?.accent ?? brand }
+    /// The brand color, dark enough for text and controls on a light window.
     static let accentDeep = Color(red: 0xC2 / 255, green: 0x6A / 255, blue: 0x00 / 255)
     static let card = Color.white.opacity(0.08)
     static let dim = Color.white.opacity(0.62)
@@ -40,38 +42,43 @@ struct NotchShape: Shape {
     }
 }
 
-struct IslandView: View {
+/// What sits beside the closed notch, on the still canvas: the moving shape uncovers it.
+struct ClosedStage: View {
     let hub: Hub
     let model: IslandModel
 
-    /// Closed with nothing to show: on a notch the camera housing hides us, elsewhere there is nothing to see.
-    private var idle: Bool { !model.open && model.activity == .none }
+    var body: some View {
+        ZStack(alignment: .top) {
+            if model.shown != .none {
+                ClosedView(hub: hub, screen: model.screen, activity: model.shown)
+                    .id(model.shown)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: model.shown)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .modifier(NotchStyle())
+    }
+}
+
+/// The open panel's content, at its full size from the start: the moving shape makes room for it.
+struct OpenStage: View {
+    let hub: Hub
+    let model: IslandModel
 
     var body: some View {
-        let shape = NotchShape(flare: idle ? 0 : Layout.flare, radius: model.open ? 26 : idle && model.screen.notch == nil ? 0 : 11)
+        let size = Layout.openSize(model.screen, width: hub.store.settings.width.points)
         ZStack(alignment: .top) {
-            shape.fill(.black).opacity(idle ? 0.011 : 1)
-                .shadow(color: .black.opacity(model.open ? 0.45 : 0), radius: 11, y: 5)
-            Group {
-                if model.open {
-                    OpenView(hub: hub, screen: model.screen)
-                        .frame(width: Layout.openSize(model.screen).width, height: Layout.openSize(model.screen).height)
-                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
-                } else if model.activity != .none {
-                    ClosedView(hub: hub, screen: model.screen, activity: model.activity)
-                        .transition(.opacity)
-                }
-            }
-            .frame(width: model.size.width, height: model.size.height, alignment: .top)
-            .clipShape(shape)
+            if model.mounted { OpenView(hub: hub, screen: model.screen).frame(width: size.width, height: size.height) }
         }
-        .frame(width: model.size.width, height: model.size.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(.easeOut(duration: 0.16), value: model.open)
-        .animation(.easeOut(duration: 0.16), value: model.activity)
-        .ignoresSafeArea()
-        .environment(\.colorScheme, .dark)
-        .tint(Theme.accent)
+        .modifier(NotchStyle())
+    }
+}
+
+struct NotchStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content.ignoresSafeArea().environment(\.colorScheme, .dark).tint(Theme.accent)
     }
 }
 
@@ -103,6 +110,15 @@ struct ClosedView: View {
         case .none: EmptyView()
         case .dropHint: Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 13)).foregroundStyle(Theme.accent)
         case .media: Cover(image: hub.player.art, size: 22, radius: 5)
+        case .song:
+            HStack(spacing: 7) {
+                Cover(image: hub.player.art, size: 22, radius: 5)
+                if screen.notch != nil {
+                    Text(hub.player.track?.title ?? "").font(.system(size: 11, weight: .medium)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.leading, screen.notch == nil ? 0 : 8)
+        case .rest: RestView(item: hub.store.settings.restLeft, battery: hub.battery)
         case .event:
             if let e = hub.calendar.soon {
                 HStack(spacing: 5) {
@@ -126,7 +142,7 @@ struct ClosedView: View {
     @ViewBuilder private var middle: some View {
         switch activity {
         case .dropHint: Text("Drop it here").font(.system(size: 12, weight: .medium))
-        case .media: Text(hub.player.track?.title ?? "").font(.system(size: 12, weight: .medium)).lineLimit(1).padding(.horizontal, 4)
+        case .media, .song: Text(hub.player.track?.title ?? "").font(.system(size: 12, weight: .medium)).lineLimit(1).padding(.horizontal, 4)
         case .event: Text(hub.calendar.soon?.title ?? "").font(.system(size: 12, weight: .medium)).lineLimit(1).padding(.horizontal, 4)
         default: Color.clear
         }
@@ -136,7 +152,11 @@ struct ClosedView: View {
         switch activity {
         case .none: EmptyView()
         case .dropHint: Image(systemName: "chevron.compact.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.accent)
-        case .media: Bars(color: hub.player.tint, moving: hub.player.playing && hub.store.settings.animateBars).frame(width: 18, height: 14)
+        case .media, .song:
+            Bars(color: hub.musicColor, moving: hub.player.playing && hub.store.settings.animateBars).frame(width: 18, height: 14)
+                .frame(maxWidth: .infinity, alignment: activity == .song && screen.notch != nil ? .trailing : .center)
+                .padding(.trailing, activity == .song && screen.notch != nil ? 11 : 0)
+        case .rest: RestView(item: hub.store.settings.restRight, battery: hub.battery)
         case .event:
             if let e = hub.calendar.soon {
                 HStack(spacing: 4) {
@@ -152,6 +172,32 @@ struct ClosedView: View {
             LevelBar(value: s?.muted == true ? 0 : s?.value ?? 0).frame(height: 5).padding(.trailing, 10).padding(.leading, 4)
                 .accessibilityValue(s?.muted == true ? "Muted" : "\(Int(((s?.value ?? 0) * 100).rounded())) percent")
         }
+    }
+}
+
+/// The time, the date or the battery, beside a notch with nothing else to say.
+struct RestView: View {
+    let item: RestItem
+    let battery: Battery
+
+    var body: some View {
+        Group {
+            switch item {
+            case .nothing: Color.clear
+            case .time: TimelineView(.everyMinute) { Text($0.date.formatted(date: .omitted, time: .shortened)) }
+            case .date: TimelineView(.everyMinute) { Text($0.date.formatted(.dateTime.weekday(.abbreviated).day())) }
+            case .battery:
+                if let level = battery.level {
+                    HStack(spacing: 3) {
+                        Image(systemName: battery.symbol).font(.system(size: 13)).foregroundStyle(level <= 20 && !battery.charging ? .red : .white)
+                        Text("\(level)%")
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel("Battery \(level) percent")
+                }
+            }
+        }
+        .font(.system(size: 11.5, weight: .medium)).monospacedDigit().lineLimit(1).fixedSize()
     }
 }
 
@@ -296,7 +342,7 @@ struct OpenView: View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 ForEach(hub.store.settings.tabs, id: \.self) { tab in
-                    TabButton(symbol: symbol(tab), title: title(tab), badge: tab == .shelf ? hub.shelf.items.count : 0, selected: hub.tab == tab) { hub.show(tab) }
+                    TabButton(symbol: symbol(tab), title: tab.title, badge: tab == .shelf ? hub.shelf.items.count : 0, selected: hub.tab == tab) { hub.show(tab) }
                 }
                 Spacer()
                 TabButton(symbol: "gearshape.fill", title: "Settings", badge: 0, selected: false) { hub.closePanel(); hub.openSettings() }
@@ -310,18 +356,24 @@ struct OpenView: View {
                 case .mirror: MirrorView(hub: hub)
                 }
             }
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.18), value: hub.tab)
             .padding(EdgeInsets(top: 8, leading: 22, bottom: 16, trailing: 22))
             .frame(height: Layout.openBody)
         }
         .foregroundStyle(.white)
+        .background(alignment: .bottomLeading) {
+            // A little of the song's color on the sill, fading out well before the edges.
+            if hub.store.settings.glow, hub.tab == .home, hub.store.settings.music, hub.player.art != nil {
+                RadialGradient(colors: [Color(nsColor: hub.musicColor).opacity(0.30), .clear], center: UnitPoint(x: 0.24, y: 0.62), startRadius: 0, endRadius: 210)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private func symbol(_ t: HubTab) -> String {
         switch t { case .home: "house.fill"; case .shelf: "tray.full.fill"; case .mirror: "web.camera.fill" }
-    }
-
-    private func title(_ t: HubTab) -> String {
-        switch t { case .home: "Home"; case .shelf: "Shelf"; case .mirror: "Mirror" }
     }
 }
 
@@ -379,13 +431,15 @@ struct RoundButton: View {
 
 struct HomeView: View {
     let hub: Hub
+    /// The music needs about 290 points; the events share what each width has left.
+    static let agenda: [PanelWidth: CGFloat] = [.compact: 188, .regular: 216, .wide: 270]
 
     var body: some View {
         let s = hub.store.settings
         HStack(spacing: 18) {
             if s.music { MusicView(hub: hub).frame(maxWidth: .infinity) }
             if s.music && s.calendar { Rectangle().fill(.white.opacity(0.10)).frame(width: 1) }
-            if s.calendar { AgendaView(hub: hub).frame(maxWidth: s.music ? 216 : .infinity) }
+            if s.calendar { AgendaView(hub: hub).frame(maxWidth: s.music ? Self.agenda[s.width] : .infinity) }
         }
     }
 }
@@ -412,7 +466,7 @@ struct MusicView: View {
                         OutputMenu(audio: hub.audio)
                     }
                     Spacer(minLength: 4)
-                    Scrubber(player: p, track: t)
+                    Scrubber(player: p, track: t, color: hub.musicColor)
                     Spacer(minLength: 2)
                     HStack(spacing: 14) {
                         Spacer(minLength: 0)
@@ -463,6 +517,7 @@ struct OutputMenu: View {
 struct Scrubber: View {
     let player: NowPlaying
     let track: Track
+    let color: NSColor
     @State private var drag: Double?
     @State private var hover = false
 
@@ -475,7 +530,7 @@ struct Scrubber: View {
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.18))
-                        Capsule().fill(Color(nsColor: player.tint)).frame(width: max(k > 0 ? 4 : 0, g.size.width * k))
+                        Capsule().fill(Color(nsColor: color)).frame(width: max(k > 0 ? 4 : 0, g.size.width * k))
                     }
                     .frame(height: hover || drag != nil ? 7 : 5)
                     .frame(maxHeight: .infinity)

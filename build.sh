@@ -14,16 +14,17 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION=1.0.0
-BUILD=1
+VERSION=1.1.0
+BUILD=2
 MIN_MACOS=14.0
 MODE=${1:-build}
-CORE=(Source/Layout.swift Source/Core.swift Source/Store.swift Source/ReleaseCheck.swift)
-SOURCES=($CORE Source/NowPlaying.swift Source/Audio.swift Source/Levels.swift Source/CalendarSource.swift Source/Shelf.swift
+CORE=(Source/Layout.swift Source/Motion.swift Source/Core.swift Source/Store.swift Source/ReleaseCheck.swift)
+SOURCES=($CORE Source/NowPlaying.swift Source/Audio.swift Source/Levels.swift Source/CalendarSource.swift Source/Shelf.swift Source/Battery.swift
          Source/Mirror.swift Source/Windows.swift Source/Hotkey.swift Source/Hub.swift Source/Islands.swift Source/Views.swift
          Source/Updater.swift Source/Settings.swift Source/main.swift)
 FRAMEWORKS=(-framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework CryptoKit
-            -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework EventKit -framework QuickLookThumbnailing)
+            -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework EventKit -framework QuickLookThumbnailing
+            -framework IOKit -framework QuartzCore)
 
 run_tests() {
     mkdir -p build

@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         actions.changed = { [weak self] in self?.settingsChanged() }
+        actions.preview = { [weak self] in self?.islands.toggle() }
         hub.openSettings = { [weak self] in self?.showSettings() }
         hub.start()
         islands.start()
@@ -60,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func settingsChanged() {
         hub.apply()
         islands.settingsChanged()
-        actions.hotkeyTaken = !hotkey.set(on: store.settings.hotkey)
+        actions.hotkeyTaken = !hotkey.set(store.settings.hotkey && !actions.recording ? store.settings.shortcut : nil)
         updateStatusItem()
     }
 
@@ -104,7 +105,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return item
         }
         let hot = store.settings.hotkey && !actions.hotkeyTaken
-        add("Open the Notch", #selector(menuOpen), hot ? "n" : "", mask: [.control, .option]).isEnabled = !islands.islands.isEmpty
+        let keys = store.settings.shortcut
+        let mask = NSEvent.ModifierFlags(carbon: keys.modifiers)
+        // A menu can only draw single characters; other keys go in the title.
+        let plain = keys.label.count == 1
+        add("Open the Notch" + (hot && !plain ? "  (\(keys.title))" : ""), #selector(menuOpen), hot && plain ? keys.label.lowercased() : "", mask: mask).isEnabled = !islands.islands.isEmpty
         menu.addItem(.separator())
         if let v = updater.updateAvailable {
             add("Update to Notchsill \(v.description)", #selector(menuUpdate)).image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)

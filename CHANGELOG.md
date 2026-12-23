@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0
+
+The notch moves the way it should, and you can make it yours.
+
+- **Grows out of the notch.** The panel opens from the notch and shrinks back into it. Before, it could slide in from the side and stutter, because its window changed size in the middle of the motion.
+- **Point, then click.** Pointing at the notch makes it swell a little and light up. A click opens it, and clicking the notch again closes it. Prefer opening by pointing? Settings > Behavior > Open it.
+- **Swipe** with two fingers: down opens, up closes, sideways changes tabs.
+- **Look:** eight accent colors, three widths, square to round corners, a soft glow from the song's cover, and smooth, snappy or bouncy motion.
+- **Behavior:** choose when it closes and how long it waits, and record your own keyboard shortcut.
+- **Beside the notch:** add the song's title, or show the time, the date or the battery when nothing else is going on.
+- **Tabs:** put them in your order and choose which one it opens on. Calendar countdowns can start 2 to 60 minutes before an event.
+- Settings is split into four pages, with a preview of your choices.
+
 ## 1.0.0
 
 First release.

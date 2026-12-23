@@ -31,6 +31,7 @@ final class CalendarModel {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var hidden: Set<String> = []
     @ObservationIgnored private var on = false
+    @ObservationIgnored private var lead = Agenda.lead
     @ObservationIgnored private var reading = 0
     @ObservationIgnored private let queue = DispatchQueue(label: "io.github.runtuck.notchsill.calendar", qos: .userInitiated)
     @ObservationIgnored private var demoMode = false
@@ -44,9 +45,12 @@ final class CalendarModel {
     }
 
     /// `ask` shows macOS's Calendar prompt; only ever from a click.
-    func set(on: Bool, hidden: Set<String>, ask: Bool = false) {
+    func set(on: Bool, hidden: Set<String>, lead: TimeInterval? = nil, ask: Bool = false) {
         guard !demoMode else { return }
+        // Another setting changed, nothing here: don't read the calendar again.
+        if on, self.on, !ask, !observers.isEmpty, hidden == self.hidden, lead == nil || lead == self.lead { return }
         self.hidden = hidden
+        if let lead { self.lead = lead }
         let was = self.on
         self.on = on
         access = Self.currentAccess()
@@ -145,10 +149,10 @@ final class CalendarModel {
     /// Works out what to show and sets one timer for the next change.
     private func update() {
         now = Date()
-        let next = Agenda.soon(events, now: now, dismissed: dismissed)
+        let next = Agenda.soon(events, now: now, dismissed: dismissed, lead: lead)
         if next != soon { soon = next }
         timer?.invalidate()
-        let at = Agenda.nextChange(events, now: now, dismissed: dismissed, calendar: .current)
+        let at = Agenda.nextChange(events, now: now, dismissed: dismissed, calendar: .current, lead: lead)
         let t = Timer(fire: at, interval: 0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.update() } }
         t.tolerance = soon == nil ? 2 : 0.5
         RunLoop.main.add(t, forMode: .common)
@@ -174,7 +178,7 @@ final class CalendarModel {
         access = .allowed
         events = list
         self.now = now
-        soon = Agenda.soon(list, now: now, dismissed: dismissed)
+        soon = Agenda.soon(list, now: now, dismissed: dismissed, lead: lead)
     }
 
     func demoRun(_ list: [DayEvent]) {

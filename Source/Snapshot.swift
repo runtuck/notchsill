@@ -12,6 +12,24 @@ struct Wallpaper: View {
     }
 }
 
+/// One still of the notch. In the app the same shape and content are layers (Islands.swift).
+struct StillNotch: View {
+    let hub: Hub
+    let model: IslandModel
+
+    var body: some View {
+        let p = Layout.pose(model.screen, model.activity, open: model.open, hover: model.hovering)
+        let shape = NotchShape(flare: p.flare, radius: p.radius)
+        ZStack(alignment: .top) {
+            shape.fill(.black).shadow(color: .black.opacity(model.open ? 0.45 : 0), radius: 11, y: 5)
+            Group { if model.open { OpenStage(hub: hub, model: model) } else { ClosedStage(hub: hub, model: model) } }.clipShape(shape)
+            Capsule().fill(Theme.accent).frame(width: 30, height: 3).opacity(p.light).padding(.top, p.height - 6.5)
+        }
+        .frame(width: p.width, height: p.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
 @MainActor
 enum Snapshot {
     /// The notch display Notchsill was measured on, and a display without one.
@@ -112,7 +130,7 @@ enum Snapshot {
         let layers = out.appendingPathComponent("layers", isDirectory: true)
         try? FileManager.default.createDirectory(at: layers, withIntermediateDirectories: true)
         func open(_ name: String, _ s: ScreenInfo = laptop) {
-            let size = Layout.openSize(s)
+            let size = Layout.openSize(s, width: store.settings.width.points)
             render(OpenView(hub: hub, screen: s).frame(width: size.width, height: size.height), width: size.width, dark: true, scale: 3, to: layers.appendingPathComponent("\(name).png"))
         }
         func closed(_ name: String, _ a: Activity, _ s: ScreenInfo = laptop) {
@@ -126,6 +144,17 @@ enum Snapshot {
             closed("media-ext-\(i)", .media, external)
             write(cover(i), to: layers.appendingPathComponent("cover-\(i).png"))
         }
+        // The same panel with other choices from Settings.
+        store.settings.coverColors = false
+        for (name, accent, width) in [("blue", Accent.blue, PanelWidth.regular), ("green", .green, .wide), ("pink", .pink, .compact)] {
+            store.settings.accent = accent
+            store.settings.width = width
+            hub.player.demo(track(0), art: cover(0))
+            open("look-\(name)")
+        }
+        store.settings.accent = .amber
+        store.settings.width = .regular
+        store.settings.coverColors = true
         hub.player.demo(track(0, playing: false), art: cover(0))
         open("home-paused")
         store.settings.calendar = false
@@ -167,14 +196,17 @@ enum Snapshot {
         store.settings.calendar = true
         hub.show(.home)
         hub.player.demo(track(0), art: cover(0))
-        func scene(_ name: String, height: CGFloat, open: Bool, _ activity: Activity = .media) {
+        func scene(_ name: String, height: CGFloat, open: Bool, _ activity: Activity = .media, hover: Bool = false) {
             let model = IslandModel(screen: laptop)
             model.open = open
+            model.hovering = hover
             model.activity = activity
-            model.size = open ? Layout.openSize(laptop) : Layout.closedSize(laptop, activity)
-            render(IslandView(hub: hub, model: model).frame(width: 900, height: height).background(Wallpaper()), width: 900, dark: true, to: out.appendingPathComponent("\(name).png"))
+            model.shown = activity
+            model.mounted = open
+            render(StillNotch(hub: hub, model: model).frame(width: 900, height: height).background(Wallpaper()), width: 900, dark: true, to: out.appendingPathComponent("\(name).png"))
         }
         scene("screenshot-home", height: 270, open: true)
+        scene("screenshot-hover", height: 90, open: false, .none, hover: true)
         scene("screenshot-music", height: 90, open: false)
         scene("screenshot-event", height: 90, open: false, .event)
         hub.levels.demo(LevelState(kind: .volume, value: 0.62))
@@ -184,16 +216,76 @@ enum Snapshot {
         hub.shelf.demo(files)
         scene("screenshot-shelf", height: 270, open: true)
 
+        if let film = ProcessInfo.processInfo.environment["NOTCHSILL_FILM_DIR"] {
+            hub.show(.home)
+            self.film(hub, to: URL(fileURLWithPath: film, isDirectory: true))
+        }
+
         // The windows.
         let actions = AppActions(hub: hub, updater: Updater(store: store))
         for dark in [false, true] {
             let sfx = dark ? "-dark" : ""
-            render(SettingsView(app: actions, updater: actions.updater).frame(height: 1420), width: 540, dark: dark, to: out.appendingPathComponent("settings\(sfx).png"))
+            for (page, height) in [(SettingsView.Page.contents, 1420.0), (.look, 800), (.behavior, 860), (.general, 560)] {
+                render(SettingsView(app: actions, updater: actions.updater, page: page).frame(height: height), width: 540, dark: dark, to: out.appendingPathComponent("settings-\(page.rawValue.lowercased())\(sfx).png"))
+            }
             render(WelcomeView(app: actions, hasNotch: true, openSettings: {}, close: {}).background(Color(nsColor: .windowBackgroundColor)), width: 480, dark: dark,
                    to: out.appendingPathComponent("welcome\(sfx).png"))
         }
         write(StatusIcon.image(dot: false), scale: 6, to: out.appendingPathComponent("status.png"))
         print("snapshots in \(out.path)")
+    }
+
+    /// Film strips of the real panel, drawn from its real layers, far off screen: opening, closing and pointing at it.
+    static func film(_ hub: Hub, to url: URL) {
+        let owner = Islands(hub: hub)
+        for (name, s) in [("notch", laptop), ("top", external)] {
+            let screen = ScreenInfo(id: s.id, frame: s.frame.offsetBy(dx: -30000, dy: 0), notch: s.notch?.offsetBy(dx: -30000, dy: 0), menuBarHeight: s.menuBarHeight)
+            let i = Island(screen: screen, hub: hub, owner: owner)
+            i.show()
+            let act: [(String, () -> Void)] = [("1-hover", { i.model.hovering = true; i.restyle() }), ("2-open", { i.open() }), ("3-close", { i.close() }),
+                                               ("4-music", { i.update(activity: .media) }), ("5-open", { i.open() }), ("6-close", { i.close() })]
+            for (step, go) in act {
+                go()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+                var shots: [NSImage] = []
+                for f in 0 ..< 9 {
+                    let c = i.stage, size = CGSize(width: 740, height: 260)
+                    let img = NSImage(size: size, flipped: false) { r in
+                        guard let g = NSGraphicsContext.current?.cgContext else { return false }
+                        NSGradient(colors: [.systemOrange, .systemPurple])!.draw(in: r, angle: -60)
+                        // Placed by its spot on the screen, so a sideways jump of the window would show.
+                        let w = c.window!.frame
+                        g.translateBy(x: w.minX - Layout.centerX(screen) + size.width / 2, y: w.minY - screen.frame.maxY + size.height)
+                        c.layer!.render(in: g)
+                        return true
+                    }
+                    shots.append(NSImage(data: img.tiffRepresentation!)!)
+                    print(name, step, f, String(format: "%.1f x %.1f out %.2f", i.pose.width, i.pose.height, i.pose.out), NSStringFromRect(c.window!.frame.offsetBy(dx: 30000, dy: 0)))
+                    for _ in 0 ..< (f < 6 ? 5 : 12) { i.advance(1.0 / 120) }
+                }
+                for _ in 0 ..< 200 { i.advance(1.0 / 120) }
+                let sheet = NSImage(size: NSSize(width: 740 * 3, height: 260 * 3), flipped: false) { _ in
+                    for (n, s) in shots.enumerated() { s.draw(in: NSRect(x: (n % 3) * 740, y: (2 - n / 3) * 260, width: 736, height: 256)) }
+                    return true
+                }
+                write(sheet, scale: 0.6, to: url.appendingPathComponent("\(name)-\(step).png"))
+            }
+            // What one frame costs the app, with the panel's real content in it.
+            var costs: [Double] = []
+            for n in 0 ..< 6 {
+                n % 2 == 0 ? i.open() : i.close()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                for _ in 0 ..< 40 {
+                    let t = CACurrentMediaTime()
+                    i.advance(1.0 / 120)
+                    CATransaction.flush()
+                    costs.append((CACurrentMediaTime() - t) * 1000)
+                }
+            }
+            costs.sort()
+            print(name, String(format: "cost per frame: median %.2f ms, p99 %.2f, worst %.2f, of 8.33 available at 120 Hz", costs[costs.count / 2], costs[costs.count * 99 / 100], costs.last!))
+            i.discard()
+        }
     }
 
     static func render<V: View>(_ view: V, width: CGFloat, dark: Bool, scale: CGFloat = 2, to url: URL) {

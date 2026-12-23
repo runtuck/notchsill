@@ -1,6 +1,6 @@
 # Notchsill
 
-**Your music, files and next meeting, in the notch.** Point at the notch and it opens: play controls, today's events with a Join button, a shelf for files, and a mirror. Move away and it's gone. No notch? It works at the top of any display.
+**Your music, files and next meeting, in the notch.** Click the notch and it opens: play controls, today's events with a Join button, a shelf for files, and a mirror. Move away and it's gone. No notch? It works at the top of any display.
 
 Free, open source, no account, nothing leaves your Mac.
 
@@ -30,9 +30,30 @@ xattr -dr com.apple.quarantine /Applications/Notchsill.app
 
 ## Using it
 
-**Point at the notch** to open it, or press **⌃⌥N**. On a display without a notch, point at the middle of the top edge. Move away, press Esc or click elsewhere to close it. If you'd rather click than point, change it in Settings.
+Point at the notch and it lights up. **Click** and the panel grows out of it. On a display without a notch, use the middle of the top edge. Move away, press Esc, or click the notch again to close it.
+
+![The notch, slightly larger, with a small amber light under it](docs/screenshot-hover.png)
+
+On a trackpad, swipe down with two fingers on the notch to open it, up to close it, and sideways to change tabs.
 
 With the keyboard: ⌃⌥N opens it on the display your pointer is on, ← and → switch tabs, Space plays or pauses, Esc closes.
+
+## Make it yours
+
+Everything here is in Settings, and changes show in the notch right away.
+
+- **Motion:** smooth, snappy or bouncy.
+- **Color:** eight accents. The music can take its color from the cover, with a soft glow behind it.
+- **Shape:** compact, regular or wide, with square to round corners.
+- **Opening:** click or just point. The light, the trackpad tap and swipes can each be turned off, and the shortcut can be any you like.
+- **Closing:** when the pointer leaves, after as long as you want, or only when you click elsewhere.
+- **Beside the notch:** the song's cover, with its title if you want it. When nothing is going on: nothing, or the time, the date or the battery on either side.
+- **Tabs:** your order, opening on the last one you used or always the first.
+- **Countdown:** from 2 to 60 minutes before an event.
+
+![The Look page of Settings, with a small preview of the notch, colors, width and corners](docs/settings-look.png)
+
+## What's in it
 
 ### Music
 
@@ -53,7 +74,7 @@ Start dragging a file and the notch offers itself. Drop it there, go wherever yo
 
 ### Calendar (off until you turn it on)
 
-What's left today, or tomorrow once today is done. From 10 minutes before an event, its name and a countdown sit beside the notch, with one-click **Join** for Zoom, Google Meet, Teams, Webex, FaceTime and other common call links. Join only opens links on those services' own https addresses. Pick which calendars show in Settings.
+What's left today, or tomorrow once today is done. From 10 minutes before an event (or as long as you choose), its name and a countdown sit beside the notch, with one-click **Join** for Zoom, Google Meet, Teams, Webex, FaceTime and other common call links. Join only opens links on those services' own https addresses. Pick which calendars show in Settings.
 
 ![Design review on the left of the notch and a 4 minute countdown on the right](docs/screenshot-event.png)
 
@@ -127,7 +148,7 @@ You need Xcode 16 or later (or its Command Line Tools). From the repository root
 
 ```sh
 ./build.sh            # build/Notchsill.app for this Mac
-./build.sh test       # unit tests (layout, now playing, agenda, Join links, keys, shelf, settings, updates)
+./build.sh test       # unit tests (layout, motion, now playing, agenda, Join links, keys, shelf, settings, updates)
 ./build.sh install    # build and copy to ~/Applications
 ```
 

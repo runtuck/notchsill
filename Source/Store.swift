@@ -18,13 +18,35 @@ struct AppSettings: Codable, Equatable, Sendable {
 
     var showMusicClosed = true
     var animateBars = true
-    var openOn: OpenOn = .hover
+    /// 1.0 opened on pointing and saved that as "openOn"; the new name lets everyone start with a click.
+    var openWith: OpenOn = .click
+    var closeOn: CloseOn = .leave
+    var closeDelay = 0.4
+    var swipes = true
+    var hoverLight = true
+    var haptics = true
     var displays: DisplayChoice = .all
     var overFullScreen = false
     var hotkey = true
+    var shortcut = Shortcut.standard
     var menuBarIcon = true
     var growOnDrag = true
     var removeAfterDrag = true
+    var feel: Feel = .smooth
+    var accent: Accent = .amber
+    var coverColors = true
+    var glow = true
+    var width: PanelWidth = .regular
+    var corners = 26.0
+    /// The song's name beside the notch, not just its cover.
+    var showTitle = false
+    var restLeft: RestItem = .nothing
+    var restRight: RestItem = .nothing
+    /// Minutes before an event that its countdown starts.
+    var eventLead = 10
+    var tabOrder = HubTab.allCases
+    /// Open on the tab you used last instead of the first one.
+    var rememberTab = true
     /// Calendars you switched off.
     var hiddenCalendars: Set<String> = []
 
@@ -45,7 +67,26 @@ struct AppSettings: Codable, Equatable, Sendable {
         levels = value(.levels, d.levels)
         showMusicClosed = value(.showMusicClosed, d.showMusicClosed)
         animateBars = value(.animateBars, d.animateBars)
-        openOn = value(.openOn, d.openOn)
+        openWith = value(.openWith, d.openWith)
+        closeOn = value(.closeOn, d.closeOn)
+        closeDelay = min(max(value(.closeDelay, d.closeDelay), 0.1), 3)
+        swipes = value(.swipes, d.swipes)
+        hoverLight = value(.hoverLight, d.hoverLight)
+        haptics = value(.haptics, d.haptics)
+        let keys = value(.shortcut, d.shortcut)
+        shortcut = keys.usable ? keys : d.shortcut
+        feel = value(.feel, d.feel)
+        accent = value(.accent, d.accent)
+        coverColors = value(.coverColors, d.coverColors)
+        glow = value(.glow, d.glow)
+        width = value(.width, d.width)
+        corners = min(max(value(.corners, d.corners), Layout.corners.lowerBound), Layout.corners.upperBound)
+        showTitle = value(.showTitle, d.showTitle)
+        restLeft = value(.restLeft, d.restLeft)
+        restRight = value(.restRight, d.restRight)
+        eventLead = min(max(value(.eventLead, d.eventLead), 1), 120)
+        tabOrder = HubTab.order(value(.tabOrder, d.tabOrder))
+        rememberTab = value(.rememberTab, d.rememberTab)
         displays = value(.displays, d.displays)
         overFullScreen = value(.overFullScreen, d.overFullScreen)
         hotkey = value(.hotkey, d.hotkey)
@@ -55,14 +96,17 @@ struct AppSettings: Codable, Equatable, Sendable {
         hiddenCalendars = value(.hiddenCalendars, d.hiddenCalendars)
     }
 
-    /// The tabs of the open panel, in order. Home is there while it has something to show.
+    /// The tabs of the open panel, in your order. Home is there while it has something to show.
     var tabs: [HubTab] {
         var out: [HubTab] = []
         if music || calendar { out.append(.home) }
         if shelf { out.append(.shelf) }
         if mirror { out.append(.mirror) }
-        return out
+        return HubTab.order(tabOrder).filter(out.contains)
     }
+
+    var resting: Bool { restLeft != .nothing || restRight != .nothing }
+    var showsBattery: Bool { restLeft == .battery || restRight == .battery }
 }
 
 /// Writes a Codable value owner-only and atomically (temp file, then rename).

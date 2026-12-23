@@ -35,6 +35,9 @@ enum UITest {
             let value: Any = ["true": true, "false": false][a[2]] ?? a[2]
             json[a[1]] = value
             if let data = try? JSONSerialization.data(withJSONObject: json), let s = try? JSONDecoder.notchsill.decode(AppSettings.self, from: data) { hub.store.settings = s; app.settingsChanged() }
+        case "hover": app.islands.islands[UInt32(a[1])!]?.pointer(inside: a[2] == "on")
+        case "click": app.islands.islands[UInt32(a[1])!]?.clicked()
+        case "frames": frames(UInt32(a[1])!)
         case "tab": hub.show(HubTab(rawValue: a[1])!)
         case "toggle": app.islands.toggle()
         case "events": hub.calendar.demoRun(a[1] == "on" ? fakeEvents : []); hub.store.settings.calendar = a[1] == "on"; app.settingsChanged()
@@ -57,6 +60,19 @@ enum UITest {
         case "closewin": NSApp.windows.filter { $0.styleMask.contains(.closable) }.forEach { $0.performClose(nil) }
         default: print("unknown \(verb)")
         }
+    }
+
+    /// How evenly the last motion was drawn, and the path it took.
+    private static func frames(_ id: UInt32) {
+        defer { fflush(stdout) }
+        guard let i = app.islands.islands[id] else { print("no island"); return }
+        let f = i.frames
+        i.frames = []
+        guard f.count > 2 else { print("frames \(f.count)"); return }
+        let gaps = zip(f.dropFirst(), f).map { ($0.0 - $1.0) * 1000 }.filter { $0 < 200 }
+        let sorted = gaps.sorted()
+        print(String(format: "frames %d median %.1f ms p95 %.1f max %.1f", f.count, sorted[sorted.count / 2], sorted[Int(Double(sorted.count) * 0.95)], sorted.last!))
+        print(f.enumerated().filter { $0.offset % 6 == 0 }.map { String(format: "%.0fx%.0f", $0.element.1.width, $0.element.1.height) }.joined(separator: " "))
     }
 
     private static func state() {
