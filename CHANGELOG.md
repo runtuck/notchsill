@@ -6,6 +6,7 @@ The notch moves the way it should, and you can make it yours.
 
 - **Grows out of the notch.** The panel opens from the notch and shrinks back into it. Before, it could slide in from the side and stutter, because its window changed size in the middle of the motion.
 - **Point, then click.** Pointing at the notch makes it swell a little and light up. A click opens it, and clicking the notch again closes it. Prefer opening by pointing? Settings > Behavior > Open it.
+- **Works over full-screen apps.** Nothing shows until you point at the notch, then click. Settings can show everything there, or nothing.
 - **Swipe** with two fingers: down opens, up closes, sideways changes tabs.
 - **Look:** eight accent colors, three widths, square to round corners, a soft glow from the song's cover, and smooth, snappy or bouncy motion.
 - **Behavior:** choose when it closes and how long it waits, and record your own keyboard shortcut.

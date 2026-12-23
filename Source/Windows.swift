@@ -1,8 +1,8 @@
 // How Notchsill's windows behave with Spaces and full-screen apps, kept in one place so it can be checked.
 //
-// The rule: nothing Notchsill opens ever appears over a full-screen app. Settings and the welcome are ordinary windows on a
-// desktop Space. The notch panels are taken down on a display while a full-screen app has it, unless you turn on
-// "Show over full-screen apps".
+// The rule: no window ever opens by itself over a full-screen app. Settings and the welcome are ordinary windows on a desktop
+// Space. The notch panel is there, but at rest it is invisible and only answers when you point at the notch and click
+// (Layout.activity). Settings > Behavior can show everything there, or take the panel down ("Never").
 
 import AppKit
 

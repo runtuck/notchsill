@@ -273,7 +273,7 @@ final class Island: NSObject {
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.title = "Notchsill"
         panel.setAccessibilityLabel("Notchsill")
-        WindowRules.configurePanel(panel, overFullScreen: hub.store.settings.overFullScreen)
+        WindowRules.configurePanel(panel, overFullScreen: hub.store.settings.fullScreen != .never)
         panel.onKey = { [weak self] e in self?.key(e) ?? false }
         panel.onCancel = { [weak self] in self?.close() }
 
@@ -334,7 +334,8 @@ final class Island: NSObject {
         }
     }
 
-    func update(activity: Activity) {
+    func update(activity all: Activity) {
+        let activity = Layout.activity(all, on: model.screen, over: settings.fullScreen)
         guard activity != model.activity else { return }
         model.activity = activity
         apply(animated: true)
@@ -708,7 +709,7 @@ final class Islands {
     func reconcile() {
         let s = hub.store.settings
         let on = !s.tabs.isEmpty || s.levels
-        let want = on ? Layout.visible(Self.screens(), where: s.displays, overFullScreen: s.overFullScreen) : []
+        let want = on ? Layout.visible(Self.screens(), where: s.displays, over: s.fullScreen) : []
         let ids = Set(want.map(\.id))
         for (id, island) in islands where !ids.contains(id) {
             island.discard()
@@ -718,13 +719,14 @@ final class Islands {
         for screen in want {
             if let island = islands[screen.id] {
                 island.update(screen: screen)
+                island.update(activity: activity)
                 if island.healthy { continue }
                 island.discard()
                 repairs += 1
             }
             let island = Island(screen: screen, hub: hub, owner: self)
             islands[screen.id] = island
-            island.model.activity = activity
+            island.model.activity = Layout.activity(activity, on: screen, over: s.fullScreen)
             island.show()
         }
     }
@@ -739,7 +741,7 @@ final class Islands {
 
     func settingsChanged() {
         let s = hub.store.settings
-        islands.values.forEach { WindowRules.configurePanel($0.panel, overFullScreen: s.overFullScreen); $0.restyle() }
+        islands.values.forEach { WindowRules.configurePanel($0.panel, overFullScreen: s.fullScreen != .never); $0.restyle() }
         reconcile()
         watchDrags(s.shelf && s.growOnDrag)
     }

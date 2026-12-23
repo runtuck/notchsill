@@ -53,7 +53,7 @@ do {
     check(Layout.same(CGRect(x: 943, y: -230, width: 688, height: 230), CGRect(x: 943.5, y: -230, width: 688, height: 230)), "macOS rounding a frame isn't a move")
     check(!Layout.same(CGRect(x: 943, y: -230, width: 688, height: 230), CGRect(x: 943, y: -260, width: 688, height: 230)), "a moved window is noticed")
 
-    func ids(_ s: [ScreenInfo], _ c: DisplayChoice, _ over: Bool = false) -> [UInt32] { Layout.visible(s, where: c, overFullScreen: over).map(\.id) }
+    func ids(_ s: [ScreenInfo], _ c: DisplayChoice, _ over: FullScreenChoice = .never) -> [UInt32] { Layout.visible(s, where: c, over: over).map(\.id) }
     var full = laptop
     full.fullScreen = true
     check(ids([laptop, external], .all) == [1, 2], "every display")
@@ -61,7 +61,19 @@ do {
     check(ids([external, left], .notchOnly) == [2], "lid closed: the main display instead of nothing")
     check(ids([full, external], .all) == [2], "a full-screen app hides that display's panel only")
     check(ids([full, external], .notchOnly) == [], "full screen on the notch display doesn't move it elsewhere")
-    check(ids([full, external], .all, true) == [1, 2], "over full screen when asked")
+    check(ids([full, external], .all, .quiet) == [1, 2] && ids([full, external], .all, .same) == [1, 2], "the notch works over full screen")
+    check(AppSettings().fullScreen == .quiet, "over full screen from the start")
+    let old = try! JSONDecoder.notchsill.decode(AppSettings.self, from: Data(#"{"overFullScreen":false}"#.utf8))
+    check(old.fullScreen == .quiet, "also after updating from 1.0")
+    for a in every {
+        check(Layout.activity(a, on: laptop, over: .quiet) == a, "\(a) shows on a desktop")
+        check(Layout.activity(a, on: full, over: .same) == a, "\(a) shows over full screen if you want everything there")
+        let brief = [.dropHint, .level(.volume), .level(.brightness)].contains(a)
+        check(Layout.activity(a, on: full, over: .quiet) == (brief ? a : .none), "\(a) over full screen, quietly")
+    }
+    var video = external
+    video.fullScreen = true
+    check(NotchMotion(Layout.pose(video, Layout.activity(.media, on: video, over: .quiet), open: false, hover: false)).shade < 0.02, "nothing is drawn over a video until you point")
     check(ids([laptop, laptop], .all) == [1], "a mirrored display counts once")
     check(ids([ScreenInfo(id: 5, frame: .zero, notch: nil, menuBarHeight: 0)], .all) == [], "a display that is still waking up")
     check(ids([], .all) == [], "no displays")

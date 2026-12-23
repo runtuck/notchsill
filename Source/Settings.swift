@@ -306,7 +306,7 @@ struct SettingsView: View {
             }
             Section("Displays") {
                 Picker("Show on", selection: app.binding(\.displays)) { ForEach(DisplayChoice.allCases, id: \.self) { Text($0.title).tag($0) } }
-                Toggle("Show over full-screen apps", isOn: app.binding(\.overFullScreen))
+                Picker("Over full-screen apps", selection: app.binding(\.fullScreen)) { ForEach(FullScreenChoice.allCases, id: \.self) { Text($0.title).tag($0) } }
             }
         }
     }

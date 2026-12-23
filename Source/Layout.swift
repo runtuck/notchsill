@@ -151,8 +151,17 @@ enum Layout {
         return p
     }
 
+    /// What the closed notch shows on this display. Over a full-screen app, only what you just did: a volume key or a drag.
+    static func activity(_ a: Activity, on s: ScreenInfo, over: FullScreenChoice) -> Activity {
+        guard s.fullScreen, over != .same else { return a }
+        switch a {
+        case .level, .dropHint: return a
+        case .none, .event, .media, .song, .rest: return .none
+        }
+    }
+
     /// Which displays get a panel right now.
-    static func visible(_ screens: [ScreenInfo], where choice: DisplayChoice, overFullScreen: Bool) -> [ScreenInfo] {
+    static func visible(_ screens: [ScreenInfo], where choice: DisplayChoice, over: FullScreenChoice) -> [ScreenInfo] {
         var seen: Set<UInt32> = []
         let unique = screens.filter { $0.frame.width >= 320 && $0.frame.height >= 200 && seen.insert($0.id).inserted }
         let chosen: [ScreenInfo] = switch choice {
@@ -160,7 +169,20 @@ enum Layout {
         // With the lid closed there is no notch at all: use the main display, so Notchsill never just disappears.
         case .notchOnly: unique.contains { $0.notch != nil } ? unique.filter { $0.notch != nil } : Array(unique.prefix(1))
         }
-        return chosen.filter { overFullScreen || !$0.fullScreen }
+        return chosen.filter { over != .never || !$0.fullScreen }
+    }
+}
+
+/// What happens on a display while a full-screen app has it.
+enum FullScreenChoice: String, Codable, CaseIterable, Sendable {
+    case quiet, same, never
+
+    var title: String {
+        switch self {
+        case .quiet: "Only when you point at it"
+        case .same: "Same as on the desktop"
+        case .never: "Never"
+        }
     }
 }
 

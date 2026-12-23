@@ -26,7 +26,8 @@ struct AppSettings: Codable, Equatable, Sendable {
     var hoverLight = true
     var haptics = true
     var displays: DisplayChoice = .all
-    var overFullScreen = false
+    /// 1.0 saved a switch called "overFullScreen" that was off; the new name lets everyone start with this.
+    var fullScreen: FullScreenChoice = .quiet
     var hotkey = true
     var shortcut = Shortcut.standard
     var menuBarIcon = true
@@ -88,7 +89,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         tabOrder = HubTab.order(value(.tabOrder, d.tabOrder))
         rememberTab = value(.rememberTab, d.rememberTab)
         displays = value(.displays, d.displays)
-        overFullScreen = value(.overFullScreen, d.overFullScreen)
+        fullScreen = value(.fullScreen, d.fullScreen)
         hotkey = value(.hotkey, d.hotkey)
         menuBarIcon = value(.menuBarIcon, d.menuBarIcon)
         growOnDrag = value(.growOnDrag, d.growOnDrag)

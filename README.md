@@ -91,7 +91,7 @@ Check your hair before a call. The camera is on only while that tab is open: it 
 ## Displays and full screen
 
 - Shows on **every display** by default, or only the one with the notch (with the lid closed, your main display).
-- When a full-screen app is on a display, Notchsill leaves that display. Turn on **Show over full-screen apps** if you want it there too.
+- **Works over full-screen apps.** Nothing shows there until you point at the notch, then a click opens it as usual. Volume and file drags still show. Prefer everything, or nothing at all? **Settings > Behavior > Over full-screen apps**.
 - After sleep, or when displays are plugged in or out, it checks its own windows and puts them back if macOS lost one.
 
 ## Battery

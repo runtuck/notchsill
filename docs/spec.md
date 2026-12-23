@@ -17,7 +17,7 @@ Bar to beat: NotchNook (paid), boring.notch and Atoll (free, GPL; none of their 
   shrinks after everything has stopped. Nothing is laid out during a motion. Reduce Motion: only fades.
 - Closed priority: file drag, volume or brightness, event soon, music, then time, date or battery if chosen.
 - `reconcile()` runs on display changes, Space changes, wake and user switch, and rebuilds any panel the window server lost.
-- A display with a full-screen app has no panel, unless opted in.
+- Over a full-screen app the notch is invisible until you point at it; a click opens it. Volume and drags still show. Options: everything, or never. No other window opens there.
 
 ## Modules (each fully stops when off)
 - **Music** (on): `/usr/bin/osascript` helper with an embedded script, private MediaRemote through Apple's own program,
