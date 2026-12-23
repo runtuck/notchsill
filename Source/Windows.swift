@@ -1,0 +1,70 @@
+// How Notchsill's windows behave with Spaces and full-screen apps, kept in one place so it can be checked.
+//
+// The rule: nothing Notchsill opens ever appears over a full-screen app. Settings and the welcome are ordinary windows on a
+// desktop Space. The notch panels are taken down on a display while a full-screen app has it, unless you turn on
+// "Show over full-screen apps".
+
+import AppKit
+
+@MainActor
+enum WindowRules {
+    static let settingsBehavior: NSWindow.CollectionBehavior = [.managed, .participatesInCycle, .fullScreenNone]
+    static let panelBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+    static let panelOverFullScreenBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+    /// Just above the menu bar and its icons.
+    static let panelLevel = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+
+    static func configureSettings(_ window: NSWindow) {
+        window.level = .normal
+        window.collectionBehavior = settingsBehavior
+    }
+
+    static func configurePanel(_ panel: NSPanel, overFullScreen: Bool) {
+        panel.level = panelLevel
+        panel.collectionBehavior = overFullScreen ? panelOverFullScreenBehavior : panelBehavior
+    }
+}
+
+/// Which displays a full-screen app has right now, asked of the window server's list of Spaces (read only).
+@MainActor
+enum Spaces {
+    private typealias Connection = @convention(c) () -> Int32
+    private typealias Copy = @convention(c) (Int32, CFString?) -> Unmanaged<CFArray>?
+    private static let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+    private static let connection: Connection? = handle.flatMap { dlsym($0, "CGSMainConnectionID") }.map { unsafeBitCast($0, to: Connection.self) }
+    private static let copy: Copy? = handle.flatMap { dlsym($0, "CGSCopyManagedDisplaySpaces") }.map { unsafeBitCast($0, to: Copy.self) }
+
+    /// Full-screen (and split view) Spaces have type 4; ordinary desktops 0.
+    static func fullScreen() -> Set<CGDirectDisplayID> {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var n: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &n) == .success else { return [] }
+        let active = Array(ids.prefix(Int(n)))
+        guard let connection, let copy, let list = copy(connection(), nil)?.takeRetainedValue() as? [[String: Any]] else {
+            return Set(active.filter { covered(CGDisplayBounds($0)) })
+        }
+        var out: Set<CGDirectDisplayID> = []
+        for d in list where ((d["Current Space"] as? [String: Any])?["type"] as? Int) == 4 {
+            let name = d["Display Identifier"] as? String ?? ""
+            // With "Displays have separate Spaces" off there is one entry for all of them.
+            if name == "Main" { return Set(active) }
+            for id in active where uuid(id) == name { out.insert(id) }
+        }
+        return out
+    }
+
+    private static func uuid(_ id: CGDirectDisplayID) -> String? {
+        guard let u = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, u) as String
+    }
+
+    /// Only if the window server's list is missing: a full-screen display has no menu bar window.
+    private static func covered(_ bounds: CGRect) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
+        return !list.contains { w in
+            guard (w[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.mainMenuWindow)), let b = w[kCGWindowBounds as String] as? [String: Any],
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
+            return abs(r.minX - bounds.minX) < 1 && abs(r.minY - bounds.minY) < 1 && abs(r.width - bounds.width) < 1
+        }
+    }
+}

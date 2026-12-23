@@ -1,0 +1,736 @@
+// What the notch looks like, closed and open.
+
+import AppKit
+import SwiftUI
+
+enum Theme {
+    /// Lamplight on a window sill.
+    static let accent = Color(red: 0xFF / 255, green: 0xB2 / 255, blue: 0x3E / 255)
+    static let accentNS = NSColor(srgbRed: 0xFF / 255, green: 0xB2 / 255, blue: 0x3E / 255, alpha: 1)
+    /// The accent, dark enough for text and controls on a light window.
+    static let accentDeep = Color(red: 0xC2 / 255, green: 0x6A / 255, blue: 0x00 / 255)
+    static let card = Color.white.opacity(0.08)
+    static let dim = Color.white.opacity(0.62)
+    static let faint = Color.white.opacity(0.42)
+}
+
+/// Flat along the top with small outward curves where it meets the screen edge, and rounded corners below, like the notch.
+struct NotchShape: Shape {
+    var flare: CGFloat
+    var radius: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(flare, radius) }
+        set { flare = newValue.first; radius = newValue.second }
+    }
+
+    func path(in r: CGRect) -> Path {
+        let f = min(flare, r.width / 4, r.height / 2), c = min(radius, (r.width - 2 * f) / 2, r.height - f)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.minX + f, y: r.minY + f), control: CGPoint(x: r.minX + f, y: r.minY))
+        p.addLine(to: CGPoint(x: r.minX + f, y: r.maxY - c))
+        p.addQuadCurve(to: CGPoint(x: r.minX + f + c, y: r.maxY), control: CGPoint(x: r.minX + f, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX - f - c, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - f, y: r.maxY - c), control: CGPoint(x: r.maxX - f, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX - f, y: r.minY + f))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.maxX - f, y: r.minY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct IslandView: View {
+    let hub: Hub
+    let model: IslandModel
+
+    /// Closed with nothing to show: on a notch the camera housing hides us, elsewhere there is nothing to see.
+    private var idle: Bool { !model.open && model.activity == .none }
+
+    var body: some View {
+        let shape = NotchShape(flare: idle ? 0 : Layout.flare, radius: model.open ? 26 : idle && model.screen.notch == nil ? 0 : 11)
+        ZStack(alignment: .top) {
+            shape.fill(.black).opacity(idle ? 0.011 : 1)
+                .shadow(color: .black.opacity(model.open ? 0.45 : 0), radius: 11, y: 5)
+            Group {
+                if model.open {
+                    OpenView(hub: hub, screen: model.screen)
+                        .frame(width: Layout.openSize(model.screen).width, height: Layout.openSize(model.screen).height)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                } else if model.activity != .none {
+                    ClosedView(hub: hub, screen: model.screen, activity: model.activity)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: model.size.width, height: model.size.height, alignment: .top)
+            .clipShape(shape)
+        }
+        .frame(width: model.size.width, height: model.size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(.easeOut(duration: 0.16), value: model.open)
+        .animation(.easeOut(duration: 0.16), value: model.activity)
+        .ignoresSafeArea()
+        .environment(\.colorScheme, .dark)
+        .tint(Theme.accent)
+    }
+}
+
+// MARK: - Closed
+
+struct ClosedView: View {
+    let hub: Hub
+    let screen: ScreenInfo
+    let activity: Activity
+
+    var body: some View {
+        let wing = Layout.wing(activity, notch: screen.notch != nil)
+        HStack(spacing: 0) {
+            left.frame(width: wing)
+            Group {
+                if let notch = screen.notch { Color.clear.frame(width: notch.width) }
+                else { middle.frame(width: Layout.middle(activity)) }
+            }
+            right.frame(width: wing)
+        }
+        .padding(.horizontal, Layout.flare)
+        .frame(height: Layout.strip(screen))
+        .foregroundStyle(.white)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var left: some View {
+        switch activity {
+        case .none: EmptyView()
+        case .dropHint: Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 13)).foregroundStyle(Theme.accent)
+        case .media: Cover(image: hub.player.art, size: 22, radius: 5)
+        case .event:
+            if let e = hub.calendar.soon {
+                HStack(spacing: 5) {
+                    Capsule().fill(Color(rgb: e.color)).frame(width: 3, height: 14)
+                    Text(screen.notch == nil ? "Next" : e.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                }
+                .padding(.leading, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case .level(let kind):
+            HStack(spacing: 6) {
+                Image(systemName: LevelIcon.name(hub.levels.shown ?? LevelState(kind: kind, value: 0)))
+                    .font(.system(size: 13, weight: .medium)).frame(width: 20)
+                Text(kind == .volume ? "Volume" : "Brightness").font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
+            }
+            .padding(.leading, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private var middle: some View {
+        switch activity {
+        case .dropHint: Text("Drop it here").font(.system(size: 12, weight: .medium))
+        case .media: Text(hub.player.track?.title ?? "").font(.system(size: 12, weight: .medium)).lineLimit(1).padding(.horizontal, 4)
+        case .event: Text(hub.calendar.soon?.title ?? "").font(.system(size: 12, weight: .medium)).lineLimit(1).padding(.horizontal, 4)
+        default: Color.clear
+        }
+    }
+
+    @ViewBuilder private var right: some View {
+        switch activity {
+        case .none: EmptyView()
+        case .dropHint: Image(systemName: "chevron.compact.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.accent)
+        case .media: Bars(color: hub.player.tint, moving: hub.player.playing && hub.store.settings.animateBars).frame(width: 18, height: 14)
+        case .event:
+            if let e = hub.calendar.soon {
+                HStack(spacing: 4) {
+                    if e.join != nil { Image(systemName: "video.fill").font(.system(size: 9)) }
+                    Text(Agenda.countdown(to: e.start, now: hub.calendar.now)).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                }
+                .foregroundStyle(Theme.accent)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, 8)
+            }
+        case .level:
+            let s = hub.levels.shown
+            LevelBar(value: s?.muted == true ? 0 : s?.value ?? 0).frame(height: 5).padding(.trailing, 10).padding(.leading, 4)
+                .accessibilityValue(s?.muted == true ? "Muted" : "\(Int(((s?.value ?? 0) * 100).rounded())) percent")
+        }
+    }
+}
+
+enum LevelIcon {
+    static func name(_ s: LevelState) -> String {
+        switch s.kind {
+        case .brightness: s.value < 0.5 ? "sun.min.fill" : "sun.max.fill"
+        case .volume:
+            s.muted || s.value <= 0.001 ? "speaker.slash.fill" : s.value < 0.34 ? "speaker.wave.1.fill" : s.value < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
+        }
+    }
+}
+
+struct LevelBar: View {
+    let value: Double
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.22))
+                Capsule().fill(.white).frame(width: value <= 0 ? 0 : max(g.size.height, g.size.width * min(value, 1)))
+            }
+        }
+        .animation(.snappy(duration: 0.14), value: value)
+    }
+}
+
+/// Four bars beside the notch while music plays. The window server animates them at a low frame rate, so Notchsill itself
+/// does no work for them; they stand still with Reduce Motion or Low Power Mode on.
+struct Bars: NSViewRepresentable {
+    let color: NSColor
+    let moving: Bool
+
+    func makeNSView(context: Context) -> BarsView { BarsView() }
+    func updateNSView(_ v: BarsView, context: Context) { v.set(color: color, moving: moving) }
+}
+
+final class BarsView: NSView {
+    private let bars = (0 ..< 4).map { _ in CALayer() }
+    private var moving = false
+    private var wanted = false
+    private static let heights: [CGFloat] = [0.45, 0.9, 0.65, 0.35]
+    private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        bars.forEach { $0.anchorPoint = CGPoint(x: 0.5, y: 0.5); layer?.addSublayer($0) }
+        for (center, name) in [(NotificationCenter.default, Notification.Name.NSProcessInfoPowerStateDidChange),
+                               (NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)] {
+            tokens.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }))
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewWillMove(toWindow w: NSWindow?) {
+        super.viewWillMove(toWindow: w)
+        if w == nil { tokens.forEach { $0.0.removeObserver($0.1) }; tokens = [] }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Animations are dropped when a layer leaves the screen.
+        moving = false
+        refresh()
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let gap: CGFloat = 2, w = (bounds.width - gap * 3) / 4
+        for (i, b) in bars.enumerated() {
+            b.bounds = CGRect(x: 0, y: 0, width: w, height: bounds.height * Self.heights[i])
+            b.position = CGPoint(x: w / 2 + CGFloat(i) * (w + gap), y: bounds.midY)
+            b.cornerRadius = w / 2
+        }
+        CATransaction.commit()
+    }
+
+    func set(color: NSColor, moving: Bool) {
+        bars.forEach { $0.backgroundColor = color.cgColor }
+        wanted = moving
+        refresh()
+    }
+
+    private func refresh() {
+        let go = wanted && window != nil && !ProcessInfo.processInfo.isLowPowerModeEnabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard go != moving else { return }
+        moving = go
+        for (i, b) in bars.enumerated() {
+            b.removeAllAnimations()
+            guard go else { continue }
+            let a = CAKeyframeAnimation(keyPath: "transform.scale.y")
+            a.values = [[1, 0.45, 1.3, 0.7, 1], [0.6, 1.05, 0.4, 0.9, 0.6], [1.2, 0.5, 0.9, 1.35, 1.2], [0.8, 1.7, 1, 2.1, 0.8]][i]
+            a.duration = [1.1, 0.9, 1.25, 1.0][i]
+            a.repeatCount = .infinity
+            a.calculationMode = .cubic
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
+            b.add(a, forKey: "bounce")
+        }
+    }
+}
+
+struct Cover: View {
+    let image: NSImage?
+    let size: CGFloat
+    let radius: CGFloat
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+            } else {
+                ZStack {
+                    Theme.card
+                    Image(systemName: "music.note").font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(Theme.faint)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+extension Color {
+    init(rgb: [Double]) {
+        self = rgb.count == 3 ? Color(.sRGB, red: rgb[0], green: rgb[1], blue: rgb[2]) : .gray
+    }
+}
+
+// MARK: - Open
+
+struct OpenView: View {
+    let hub: Hub
+    let screen: ScreenInfo
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach(hub.store.settings.tabs, id: \.self) { tab in
+                    TabButton(symbol: symbol(tab), title: title(tab), badge: tab == .shelf ? hub.shelf.items.count : 0, selected: hub.tab == tab) { hub.show(tab) }
+                }
+                Spacer()
+                TabButton(symbol: "gearshape.fill", title: "Settings", badge: 0, selected: false) { hub.closePanel(); hub.openSettings() }
+            }
+            .padding(.horizontal, 20)
+            .frame(height: Layout.strip(screen))
+            Group {
+                switch hub.tab {
+                case .home: HomeView(hub: hub)
+                case .shelf: ShelfView(hub: hub)
+                case .mirror: MirrorView(hub: hub)
+                }
+            }
+            .padding(EdgeInsets(top: 8, leading: 22, bottom: 16, trailing: 22))
+            .frame(height: Layout.openBody)
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func symbol(_ t: HubTab) -> String {
+        switch t { case .home: "house.fill"; case .shelf: "tray.full.fill"; case .mirror: "web.camera.fill" }
+    }
+
+    private func title(_ t: HubTab) -> String {
+        switch t { case .home: "Home"; case .shelf: "Shelf"; case .mirror: "Mirror" }
+    }
+}
+
+struct TabButton: View {
+    let symbol: String
+    let title: String
+    let badge: Int
+    let selected: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 12, weight: .medium))
+                if badge > 0 { Text("\(badge)").font(.system(size: 11, weight: .semibold)).monospacedDigit() }
+            }
+            .foregroundStyle(selected ? Theme.accent : hover ? .white : Theme.dim)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(Capsule().fill(.white.opacity(selected ? 0.13 : hover ? 0.08 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(title)
+        .accessibilityLabel(badge > 0 ? "\(title), \(badge) \(badge == 1 ? "file" : "files")" : title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct RoundButton: View {
+    let symbol: String
+    let title: String
+    var size: CGFloat = 15
+    var frame: CGFloat = 32
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size, weight: .semibold))
+                .frame(width: frame, height: frame)
+                .background(Circle().fill(.white.opacity(hover ? 0.14 : 0)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(title)
+        .accessibilityLabel(title)
+    }
+}
+
+// MARK: Home
+
+struct HomeView: View {
+    let hub: Hub
+
+    var body: some View {
+        let s = hub.store.settings
+        HStack(spacing: 18) {
+            if s.music { MusicView(hub: hub).frame(maxWidth: .infinity) }
+            if s.music && s.calendar { Rectangle().fill(.white.opacity(0.10)).frame(width: 1) }
+            if s.calendar { AgendaView(hub: hub).frame(maxWidth: s.music ? 216 : .infinity) }
+        }
+    }
+}
+
+struct MusicView: View {
+    let hub: Hub
+
+    var body: some View {
+        let p = hub.player
+        if let t = p.track {
+            HStack(spacing: 16) {
+                Button { p.openPlayer() } label: { Cover(image: p.art, size: 116, radius: 14) }
+                    .buttonStyle(.plain)
+                    .help("Open the player")
+                    .accessibilityLabel("Open the player")
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                            Text(t.artist.isEmpty ? t.album : t.artist).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+                        }
+                        .help([t.title, t.artist, t.album].filter { !$0.isEmpty }.joined(separator: "\n"))
+                        Spacer(minLength: 0)
+                        OutputMenu(audio: hub.audio)
+                    }
+                    Spacer(minLength: 4)
+                    Scrubber(player: p, track: t)
+                    Spacer(minLength: 2)
+                    HStack(spacing: 14) {
+                        Spacer(minLength: 0)
+                        RoundButton(symbol: "backward.fill", title: "Previous") { p.previous() }
+                        RoundButton(symbol: t.playing ? "pause.fill" : "play.fill", title: t.playing ? "Pause" : "Play", size: 21, frame: 38) { p.toggle() }
+                        RoundButton(symbol: "forward.fill", title: "Next") { p.next() }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .frame(height: 122)
+            }
+        } else {
+            VStack(spacing: 7) {
+                Image(systemName: "music.note").font(.system(size: 24, weight: .medium)).foregroundStyle(Theme.faint)
+                Text(p.status == .unavailable ? "Can’t see what’s playing" : "Nothing playing").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.dim)
+                Text(p.status == .unavailable ? "This version of macOS doesn’t share it." : "Play something in any app and it shows up here.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.faint).multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+struct OutputMenu: View {
+    let audio: AudioOutput
+
+    var body: some View {
+        Menu {
+            Section("Sound Output") {
+                ForEach(audio.devices) { d in
+                    Button { audio.select(d.id) } label: {
+                        if d.id == audio.current { Label(d.name, systemImage: "checkmark") } else { Label(d.name, systemImage: d.symbol) }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: audio.currentDevice?.symbol ?? "hifispeaker").font(.system(size: 13, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 26, height: 24)
+        .help("Sound output: \(audio.currentDevice?.name ?? "none")")
+        .accessibilityLabel("Sound output")
+    }
+}
+
+struct Scrubber: View {
+    let player: NowPlaying
+    let track: Track
+    @State private var drag: Double?
+    @State private var hover = false
+
+    var body: some View {
+        // Redraws once a second, only while the panel is open and something plays.
+        TimelineView(.periodic(from: track.stamp, by: track.playing && drag == nil ? 1 : 3600)) { context in
+            let now = drag ?? track.position(at: context.date)
+            let k = track.duration > 0 ? min(max(now / track.duration, 0), 1) : 0
+            VStack(spacing: 3) {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.18))
+                        Capsule().fill(Color(nsColor: player.tint)).frame(width: max(k > 0 ? 4 : 0, g.size.width * k))
+                    }
+                    .frame(height: hover || drag != nil ? 7 : 5)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { drag = min(max($0.location.x / g.size.width, 0), 1) * track.duration }
+                        .onEnded { _ in if let d = drag { player.seek(to: d) }; drag = nil }, including: track.duration > 0 ? .all : .none)
+                }
+                .frame(height: 12)
+                .onHover { hover = $0 && track.duration > 0 }
+                HStack {
+                    Text(Clock.text(now))
+                    Spacer()
+                    Text(track.duration > 0 ? Clock.text(track.duration) : "Live")
+                }
+                .font(.system(size: 10, weight: .medium)).monospacedDigit().foregroundStyle(Theme.faint)
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Position")
+            .accessibilityValue("\(Clock.text(now)) of \(Clock.text(track.duration))")
+            .accessibilityAdjustableAction { player.seek(to: now + ($0 == .increment ? 10 : -10)) }
+        }
+    }
+}
+
+struct AgendaView: View {
+    let hub: Hub
+
+    var body: some View {
+        let c = hub.calendar
+        switch c.access {
+        case .allowed:
+            let (day, events) = c.agenda
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(Calendar.current.isDate(day, inSameDayAs: c.now) ? "Today" : "Tomorrow").font(.system(size: 13, weight: .semibold))
+                    Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())).font(.system(size: 12)).foregroundStyle(Theme.dim)
+                }
+                if events.isEmpty {
+                    VStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle").font(.system(size: 20)).foregroundStyle(Theme.faint)
+                        Text("Nothing left today or tomorrow").font(.system(size: 12)).foregroundStyle(Theme.dim)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 6) { ForEach(events) { EventRow(event: $0, calendar: c) } }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case .notAsked, .denied:
+            VStack(spacing: 8) {
+                Image(systemName: "calendar").font(.system(size: 22)).foregroundStyle(Theme.faint)
+                Text(c.access == .denied ? "Calendar access is off" : "See today’s events here").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.dim)
+                PillButton(title: c.access == .denied ? "Open Privacy Settings" : "Allow Calendar…") {
+                    if c.access == .denied { Privacy.open(.calendar) } else { c.set(on: true, hidden: hub.store.settings.hiddenCalendars, ask: true) }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+struct EventRow: View {
+    let event: DayEvent
+    let calendar: CalendarModel
+
+    var body: some View {
+        let on = !event.allDay && event.start <= calendar.now && event.end > calendar.now
+        HStack(spacing: 8) {
+            Capsule().fill(Color(rgb: event.color)).frame(width: 3, height: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(event.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(event.allDay ? "All day" : on ? "Now, until \(event.end.formatted(date: .omitted, time: .shortened))"
+                     : "\(event.start.formatted(date: .omitted, time: .shortened)) – \(event.end.formatted(date: .omitted, time: .shortened))")
+                    .font(.system(size: 11)).foregroundStyle(on ? Theme.accent : Theme.dim).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if event.join != nil { PillButton(title: "Join", strong: calendar.soon?.id == event.id || on) { calendar.join(event) } }
+        }
+        .help(event.title)
+    }
+}
+
+struct PillButton: View {
+    let title: String
+    var strong = true
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(strong ? .black : .white)
+                .padding(.horizontal, 10).frame(height: 22)
+                .background(Capsule().fill(strong ? AnyShapeStyle(Theme.accent.opacity(hover ? 0.85 : 1)) : AnyShapeStyle(.white.opacity(hover ? 0.24 : 0.15))))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+}
+
+// MARK: Shelf
+
+struct ShelfView: View {
+    let hub: Hub
+    /// Where the AirDrop tile ends, measured from the panel's left edge (drops are hit-tested in IslandContainer).
+    static let airDropEdge: CGFloat = 22 + 104 + 7
+
+    var body: some View {
+        let shelf = hub.shelf
+        HStack(spacing: 14) {
+            Button { let files = shelf.available; hub.closePanel(); shelf.airDrop(files) } label: {
+                VStack(spacing: 7) {
+                    Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 24, weight: .medium))
+                    Text("AirDrop").font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(hub.overAirDrop ? .black : shelf.available.isEmpty && !hub.dropTarget ? Theme.faint : .white)
+                .frame(width: 104).frame(maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hub.overAirDrop ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.card)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(shelf.available.isEmpty && !hub.dropTarget)
+            .help(shelf.available.isEmpty ? "Drop files here to AirDrop them" : "AirDrop everything on the shelf")
+
+            VStack(spacing: 6) {
+                if shelf.items.isEmpty { empty } else { files }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(hub.dropTarget && !hub.overAirDrop ? Theme.accent : .white.opacity(shelf.items.isEmpty ? 0.2 : 0.08),
+                              style: StrokeStyle(lineWidth: hub.dropTarget && !hub.overAirDrop ? 2 : 1, dash: shelf.items.isEmpty ? [6, 5] : [])))
+        }
+        .overlay(alignment: .bottom) {
+            if let note = shelf.note {
+                Text(note).font(.system(size: 11, weight: .medium)).padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Capsule().fill(Color(white: 0.2))).padding(.bottom, 6)
+            }
+        }
+    }
+
+    private var empty: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "tray.and.arrow.down").font(.system(size: 22, weight: .medium)).foregroundStyle(hub.dropTarget ? Theme.accent : Theme.faint)
+            Text(hub.shelf.receiving > 0 ? "Saving…" : hub.dropTarget ? "Let go to keep it here" : "Drop files on the notch").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.dim)
+            Text("Then drag them out wherever you need them.").font(.system(size: 11)).foregroundStyle(Theme.faint)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var files: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 10) {
+                Text(hub.shelf.receiving > 0 ? "Saving…" : "\(hub.shelf.items.count) \(hub.shelf.items.count == 1 ? "file" : "files")")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
+                Spacer()
+                if hub.shelf.available.count > 1 {
+                    HStack(spacing: 4) { Image(systemName: "square.on.square"); Text("Drag all") }
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
+                        .overlay(FileDragArea(hub: hub, ids: hub.shelf.items.map(\.id), label: "Drag all files"))
+                }
+                Button("Clear") { hub.shelf.clear() }.buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
+                    .help("Take everything off the shelf. Your files stay where they are.")
+            }
+            .padding(.horizontal, 12).padding(.top, 8)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) { ForEach(hub.shelf.items) { ShelfTile(hub: hub, item: $0) } }
+                    .padding(.horizontal, 8)
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+}
+
+struct ShelfTile: View {
+    let hub: Hub
+    let item: ShelfItem
+    @State private var hover = false
+
+    var body: some View {
+        let missing = hub.shelf.missing.contains(item.id)
+        let name = hub.shelf.name(item)
+        VStack(spacing: 5) {
+            Image(nsImage: hub.shelf.thumbs[item.id] ?? NSImage(systemSymbolName: "doc", accessibilityDescription: nil) ?? NSImage())
+                .resizable().scaledToFit().frame(width: 58, height: 54)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .opacity(missing ? 0.3 : 1)
+            Text(missing ? "Not found" : name).font(.system(size: 10.5)).foregroundStyle(missing ? Theme.faint : .white.opacity(0.85))
+                .lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 6)
+        .frame(width: 86, height: 88)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(hover ? 0.09 : 0)))
+        .overlay(FileDragArea(hub: hub, ids: [item.id], label: name))
+        .overlay(alignment: .topTrailing) {
+            if hover {
+                Button { hub.shelf.remove([item.id]) } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 14)).symbolRenderingMode(.palette).foregroundStyle(.black, .white.opacity(0.9))
+                }
+                .buttonStyle(.plain).padding(3)
+                .help("Take off the shelf")
+                .accessibilityLabel("Take \(name) off the shelf")
+            }
+        }
+        .onHover { hover = $0 }
+    }
+}
+
+// MARK: Mirror
+
+struct MirrorView: View {
+    let hub: Hub
+
+    var body: some View {
+        let m = hub.mirror
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card)
+            switch m.status {
+            case .running: picture
+            case .off, .asking: message("web.camera", "Starting the camera…", nil, nil)
+            case .denied: message("web.camera", "Camera access is off", "Open Privacy Settings") { Privacy.open(.camera) }
+            case .noCamera: message("web.camera", "No camera found", nil, nil)
+            case .failed: message("exclamationmark.triangle", "The camera didn’t start", "Try Again") { m.stop(); m.start() }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(width: 256)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var picture: some View {
+        #if SNAPSHOT || UITEST
+        if let i = hub.mirror.demoImage { Image(nsImage: i).resizable().scaledToFill() } else { CameraLayer(mirror: hub.mirror) }
+        #else
+        CameraLayer(mirror: hub.mirror).accessibilityLabel("Camera mirror")
+        #endif
+    }
+
+    private func message(_ symbol: String, _ text: String, _ button: String?, _ action: (() -> Void)?) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(Theme.faint)
+            Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.dim)
+            if let button, let action { PillButton(title: button, action: action) }
+        }
+    }
+}
+
+enum Privacy {
+    case calendar, camera, accessibility
+
+    @MainActor static func open(_ pane: Privacy) {
+        let name = switch pane { case .calendar: "Privacy_Calendars"; case .camera: "Privacy_Camera"; case .accessibility: "Privacy_Accessibility" }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(name)") { NSWorkspace.shared.open(url) }
+    }
+}
