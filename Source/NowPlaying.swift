@@ -125,6 +125,7 @@ final class NowPlaying {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var startedAt = Date.distantPast
     @ObservationIgnored private var artClear: DispatchWorkItem?
+    @ObservationIgnored private var unanswered = false
 
     var playing: Bool { track?.playing == true }
     var helperPID: Int32? { process?.processIdentifier }
@@ -192,6 +193,7 @@ final class NowPlaying {
             case .ready: status = .running
             case .unavailable: status = .unavailable
             case .track(let t):
+                unanswered = false
                 if t?.id != track?.id { scheduleArtClear() }
                 if t != track { track = t }
                 if t == nil { setArt(nil) }
@@ -242,7 +244,21 @@ final class NowPlaying {
         try? input?.write(contentsOf: Data((command + "\n").utf8))
     }
 
-    func toggle() { send("toggle") }
+    /// The button changes at once instead of waiting for the player to answer. If it never does, the button goes back.
+    func toggle() {
+        send("toggle")
+        guard var t = track else { return }
+        let before = t
+        t.elapsed = t.position(at: Date())
+        t.stamp = Date()
+        t.playing.toggle()
+        track = t
+        let guess = t
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            MainActor.assumeIsolated { if let self, self.unanswered, self.track == guess { self.track = before } }
+        }
+        unanswered = true
+    }
     func next() { send("next") }
     func previous() { send("previous") }
 

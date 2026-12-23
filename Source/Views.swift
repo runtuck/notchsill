@@ -11,9 +11,11 @@ enum Theme {
     @MainActor static var accent: Color { hub?.accent ?? brand }
     /// The brand color, dark enough for text and controls on a light window.
     static let accentDeep = Color(red: 0xC2 / 255, green: 0x6A / 255, blue: 0x00 / 255)
-    static let card = Color.white.opacity(0.08)
-    static let dim = Color.white.opacity(0.62)
-    static let faint = Color.white.opacity(0.42)
+    /// On glass, whatever is behind shows through: quiet text is a little less quiet there.
+    @MainActor private static var glass: Bool { hub?.store.settings.isGlass == true }
+    @MainActor static var card: Color { .white.opacity(glass ? 0.13 : 0.08) }
+    @MainActor static var dim: Color { .white.opacity(glass ? 0.82 : 0.62) }
+    @MainActor static var faint: Color { .white.opacity(glass ? 0.66 : 0.42) }
 }
 
 /// Flat along the top with small outward curves where it meets the screen edge, and rounded corners below, like the notch.
@@ -26,19 +28,31 @@ struct NotchShape: Shape {
         set { flare = newValue.first; radius = newValue.second }
     }
 
+    /// Corners that ease into their curve, like the hardware's and macOS's own, instead of starting it abruptly.
     func path(in r: CGRect) -> Path {
-        let f = min(flare, r.width / 4, r.height / 2), c = min(radius, (r.width - 2 * f) / 2, r.height - f)
+        let f = min(flare, r.width / 4, r.height / 2)
+        let c = max(min(radius, (r.width - 2 * f) / 2 / Self.reach, (r.height - f) / Self.reach), 0)
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.minY))
-        p.addQuadCurve(to: CGPoint(x: r.minX + f, y: r.minY + f), control: CGPoint(x: r.minX + f, y: r.minY))
-        p.addLine(to: CGPoint(x: r.minX + f, y: r.maxY - c))
-        p.addQuadCurve(to: CGPoint(x: r.minX + f + c, y: r.maxY), control: CGPoint(x: r.minX + f, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.maxX - f - c, y: r.maxY))
-        p.addQuadCurve(to: CGPoint(x: r.maxX - f, y: r.maxY - c), control: CGPoint(x: r.maxX - f, y: r.maxY))
+        p.addCurve(to: CGPoint(x: r.minX + f, y: r.minY + f), control1: CGPoint(x: r.minX + f * 0.62, y: r.minY), control2: CGPoint(x: r.minX + f, y: r.minY + f * 0.38))
+        corner(&p, at: CGPoint(x: r.minX + f, y: r.maxY), from: CGVector(dx: 0, dy: -1), to: CGVector(dx: 1, dy: 0), c)
+        corner(&p, at: CGPoint(x: r.maxX - f, y: r.maxY), from: CGVector(dx: -1, dy: 0), to: CGVector(dx: 0, dy: -1), c)
         p.addLine(to: CGPoint(x: r.maxX - f, y: r.minY + f))
-        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.maxX - f, y: r.minY))
+        p.addCurve(to: CGPoint(x: r.maxX, y: r.minY), control1: CGPoint(x: r.maxX - f, y: r.minY + f * 0.38), control2: CGPoint(x: r.maxX - f * 0.62, y: r.minY))
         p.closeSubpath()
         return p
+    }
+
+    /// How far along each edge a corner of radius 1 begins.
+    static let reach: CGFloat = 1.52866
+
+    /// `from` and `to` point from the corner along the edge it arrives on and the one it leaves on.
+    private func corner(_ p: inout Path, at o: CGPoint, from a: CGVector, to b: CGVector, _ r: CGFloat) {
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: o.x + (a.dx * x + b.dx * y) * r, y: o.y + (a.dy * x + b.dy * y) * r) }
+        p.addLine(to: at(Self.reach, 0))
+        p.addCurve(to: at(0.63149, 0.07491), control1: at(1.08849, 0), control2: at(0.86841, 0))
+        p.addCurve(to: at(0.07491, 0.63149), control1: at(0.37282, 0.16906), control2: at(0.16906, 0.37282))
+        p.addCurve(to: at(0, Self.reach), control1: at(0, 0.86841), control2: at(0, 1.08849))
     }
 }
 
@@ -52,10 +66,10 @@ struct ClosedStage: View {
             if model.shown != .none {
                 ClosedView(hub: hub, screen: model.screen, activity: model.shown)
                     .id(model.shown)
-                    .transition(.opacity)
+                    .melts()
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: model.shown)
+        .animation(Move.melt, value: model.shown)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .modifier(NotchStyle())
     }
@@ -132,6 +146,7 @@ struct ClosedView: View {
             HStack(spacing: 6) {
                 Image(systemName: LevelIcon.name(hub.levels.shown ?? LevelState(kind: kind, value: 0)))
                     .font(.system(size: 13, weight: .medium)).frame(width: 20)
+                    .contentTransition(.symbolEffect(.replace)).animation(.snappy(duration: 0.2), value: LevelIcon.name(hub.levels.shown ?? LevelState(kind: kind, value: 0)))
                 Text(kind == .volume ? "Volume" : "Brightness").font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
             }
             .padding(.leading, 4)
@@ -162,6 +177,7 @@ struct ClosedView: View {
                 HStack(spacing: 4) {
                     if e.join != nil { Image(systemName: "video.fill").font(.system(size: 9)) }
                     Text(Agenda.countdown(to: e.start, now: hub.calendar.now)).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                        .contentTransition(.numericText(countsDown: true)).animation(.smooth(duration: 0.3), value: hub.calendar.now)
                 }
                 .foregroundStyle(Theme.accent)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -221,7 +237,7 @@ struct LevelBar: View {
                 Capsule().fill(.white).frame(width: value <= 0 ? 0 : max(g.size.height, g.size.width * min(value, 1)))
             }
         }
-        .animation(.snappy(duration: 0.14), value: value)
+        .animation(.spring(response: 0.22, dampingFraction: 0.9), value: value)
     }
 }
 
@@ -310,9 +326,12 @@ struct Cover: View {
     let radius: CGFloat
 
     var body: some View {
-        Group {
+        ZStack {
             if let image {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+                    .frame(width: size, height: size)
+                    .id(ObjectIdentifier(image))
+                    .transition(.opacity)
             } else {
                 ZStack {
                     Theme.card
@@ -322,6 +341,7 @@ struct Cover: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .animation(Move.melt, value: image.map(ObjectIdentifier.init))
         .accessibilityHidden(true)
     }
 }
@@ -337,38 +357,44 @@ extension Color {
 struct OpenView: View {
     let hub: Hub
     let screen: ScreenInfo
+    @Namespace private var pill
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 ForEach(hub.store.settings.tabs, id: \.self) { tab in
-                    TabButton(symbol: symbol(tab), title: tab.title, badge: tab == .shelf ? hub.shelf.items.count : 0, selected: hub.tab == tab) { hub.show(tab) }
+                    TabButton(symbol: symbol(tab), title: tab.title, badge: tab == .shelf ? hub.shelf.items.count : 0, selected: hub.tab == tab, pill: pill) { hub.show(tab) }
                 }
                 Spacer()
-                TabButton(symbol: "gearshape.fill", title: "Settings", badge: 0, selected: false) { hub.closePanel(); hub.openSettings() }
+                TabButton(symbol: "gearshape.fill", title: "Settings", badge: 0, selected: false, pill: pill) { hub.closePanel(); hub.openSettings() }
             }
             .padding(.horizontal, 20)
             .frame(height: Layout.strip(screen))
-            Group {
+            .animation(Move.travel, value: hub.tab)
+            .animation(Move.travel, value: hub.shelf.items.count)
+            ZStack {
                 switch hub.tab {
-                case .home: HomeView(hub: hub)
-                case .shelf: ShelfView(hub: hub)
-                case .mirror: MirrorView(hub: hub)
+                case .home: HomeView(hub: hub).melts()
+                case .shelf: ShelfView(hub: hub).melts()
+                // The camera's picture is drawn by the system: it fades, it doesn't blur.
+                case .mirror: MirrorView(hub: hub).transition(.opacity)
                 }
             }
-            .transition(.opacity)
-            .animation(.easeInOut(duration: 0.18), value: hub.tab)
+            .animation(Move.melt, value: hub.tab)
             .padding(EdgeInsets(top: 8, leading: 22, bottom: 16, trailing: 22))
             .frame(height: Layout.openBody)
         }
         .foregroundStyle(.white)
         .background(alignment: .bottomLeading) {
             // A little of the song's color on the sill, fading out well before the edges.
-            if hub.store.settings.glow, hub.tab == .home, hub.store.settings.music, hub.player.art != nil {
-                RadialGradient(colors: [Color(nsColor: hub.musicColor).opacity(0.30), .clear], center: UnitPoint(x: 0.24, y: 0.62), startRadius: 0, endRadius: 210)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            let on = hub.store.settings.glow && hub.tab == .home && hub.store.settings.music && hub.player.art != nil
+            RadialGradient(colors: [Color(nsColor: hub.musicColor).opacity(0.30), .clear], center: UnitPoint(x: 0.24, y: 0.62), startRadius: 0, endRadius: 210)
+                .opacity(!on ? 0 : hub.player.playing ? 1 : 0.55)
+                .animation(.smooth(duration: 0.5), value: on)
+                .animation(.smooth(duration: 0.5), value: hub.player.playing)
+                .animation(.smooth(duration: 0.5), value: hub.musicColor)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -382,6 +408,7 @@ struct TabButton: View {
     let title: String
     let badge: Int
     let selected: Bool
+    let pill: Namespace.ID
     let action: () -> Void
     @State private var hover = false
 
@@ -389,15 +416,20 @@ struct TabButton: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 12, weight: .medium))
-                if badge > 0 { Text("\(badge)").font(.system(size: 11, weight: .semibold)).monospacedDigit() }
+                if badge > 0 { Text("\(badge)").font(.system(size: 11, weight: .semibold)).monospacedDigit().contentTransition(.numericText()).transition(.scale(scale: 0.5).combined(with: .opacity)) }
             }
             .foregroundStyle(selected ? Theme.accent : hover ? .white : Theme.dim)
             .padding(.horizontal, 9)
             .frame(height: 24)
-            .background(Capsule().fill(.white.opacity(selected ? 0.13 : hover ? 0.08 : 0)))
+            .background {
+                Capsule().fill(.white.opacity(hover && !selected ? 0.08 : 0))
+                // One pill for all the tabs: it slides to the one you pick.
+                if selected { Capsule().fill(.white.opacity(0.13)).matchedGeometryEffect(id: "pill", in: pill) }
+            }
+            .animation(Move.hover, value: hover)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.88))
         .onHover { hover = $0 }
         .help(title)
         .accessibilityLabel(badge > 0 ? "\(title), \(badge) \(badge == 1 ? "file" : "files")" : title)
@@ -410,17 +442,23 @@ struct RoundButton: View {
     let title: String
     var size: CGFloat = 15
     var frame: CGFloat = 32
+    /// Which way the symbol jumps when clicked.
+    var push: CGFloat = 0
     let action: () -> Void
     @State private var hover = false
+    @State private var clicks = 0
 
     var body: some View {
-        Button(action: action) {
+        Button { clicks += 1; action() } label: {
             Image(systemName: symbol).font(.system(size: size, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .animation(.snappy(duration: 0.22), value: symbol)
+                .nudge(push, trigger: clicks)
                 .frame(width: frame, height: frame)
-                .background(Circle().fill(.white.opacity(hover ? 0.14 : 0)))
+                .background(HoverDisc(on: hover))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.84))
         .onHover { hover = $0 }
         .help(title)
         .accessibilityLabel(title)
@@ -451,16 +489,24 @@ struct MusicView: View {
         let p = hub.player
         if let t = p.track {
             HStack(spacing: 16) {
+                // Sits back a little while paused.
                 Button { p.openPlayer() } label: { Cover(image: p.art, size: 116, radius: 14) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle(scale: 0.95))
+                    .scaleEffect(t.playing ? 1 : 0.92)
+                    .animation(.spring(response: 0.42, dampingFraction: 0.72), value: t.playing)
                     .help("Open the player")
                     .accessibilityLabel("Open the player")
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .top, spacing: 6) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(t.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                            Text(t.artist.isEmpty ? t.album : t.artist).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+                        ZStack(alignment: .topLeading) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                                Text(t.artist.isEmpty ? t.album : t.artist).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+                            }
+                            .id(t.id)
+                            .melts()
                         }
+                        .animation(Move.melt, value: t.id)
                         .help([t.title, t.artist, t.album].filter { !$0.isEmpty }.joined(separator: "\n"))
                         Spacer(minLength: 0)
                         OutputMenu(audio: hub.audio)
@@ -470,9 +516,9 @@ struct MusicView: View {
                     Spacer(minLength: 2)
                     HStack(spacing: 14) {
                         Spacer(minLength: 0)
-                        RoundButton(symbol: "backward.fill", title: "Previous") { p.previous() }
+                        RoundButton(symbol: "backward.fill", title: "Previous", push: -4) { p.previous() }
                         RoundButton(symbol: t.playing ? "pause.fill" : "play.fill", title: t.playing ? "Pause" : "Play", size: 21, frame: 38) { p.toggle() }
-                        RoundButton(symbol: "forward.fill", title: "Next") { p.next() }
+                        RoundButton(symbol: "forward.fill", title: "Next", push: 4) { p.next() }
                         Spacer(minLength: 0)
                     }
                 }
@@ -492,6 +538,7 @@ struct MusicView: View {
 
 struct OutputMenu: View {
     let audio: AudioOutput
+    @State private var hover = false
 
     var body: some View {
         Menu {
@@ -507,8 +554,11 @@ struct OutputMenu: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .tint(.white)
         .fixedSize()
-        .frame(width: 26, height: 24)
+        .frame(width: 26, height: 26)
+        .background(HoverDisc(on: hover))
+        .onHover { hover = $0 }
         .help("Sound output: \(audio.currentDevice?.name ?? "none")")
         .accessibilityLabel("Sound output")
     }
@@ -522,17 +572,20 @@ struct Scrubber: View {
     @State private var hover = false
 
     var body: some View {
-        // Redraws once a second, only while the panel is open and something plays.
-        TimelineView(.periodic(from: track.stamp, by: track.playing && drag == nil ? 1 : 3600)) { context in
+        // Four small steps a second, too small to see one by one. Only while the panel is open and something plays.
+        TimelineView(.periodic(from: track.stamp, by: track.playing && drag == nil ? 0.25 : 3600)) { context in
             let now = drag ?? track.position(at: context.date)
             let k = track.duration > 0 ? min(max(now / track.duration, 0), 1) : 0
+            let held = drag != nil
             VStack(spacing: 3) {
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.18))
                         Capsule().fill(Color(nsColor: color)).frame(width: max(k > 0 ? 4 : 0, g.size.width * k))
                     }
-                    .frame(height: hover || drag != nil ? 7 : 5)
+                    .frame(height: held ? 10 : hover ? 7 : 5)
+                    .animation(held ? Move.press : Move.travel, value: held)
+                    .animation(Move.travel, value: hover)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0)
@@ -546,7 +599,8 @@ struct Scrubber: View {
                     Spacer()
                     Text(track.duration > 0 ? Clock.text(track.duration) : "Live")
                 }
-                .font(.system(size: 10, weight: .medium)).monospacedDigit().foregroundStyle(Theme.faint)
+                .font(.system(size: 10, weight: .medium)).monospacedDigit().foregroundStyle(held ? .white : Theme.faint)
+                .animation(Move.hover, value: held)
             }
             .accessibilityElement()
             .accessibilityLabel("Position")
@@ -577,7 +631,8 @@ struct AgendaView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView(showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 6) { ForEach(events) { EventRow(event: $0, calendar: c) } }
+                        VStack(alignment: .leading, spacing: 6) { ForEach(events) { EventRow(event: $0, calendar: c).melts() } }
+                            .animation(Move.travel, value: events)
                     }
                 }
             }
@@ -627,10 +682,12 @@ struct PillButton: View {
             Text(title).font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(strong ? .black : .white)
                 .padding(.horizontal, 10).frame(height: 22)
-                .background(Capsule().fill(strong ? AnyShapeStyle(Theme.accent.opacity(hover ? 0.85 : 1)) : AnyShapeStyle(.white.opacity(hover ? 0.24 : 0.15))))
+                .background(Capsule().fill(strong ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.white.opacity(hover ? 0.24 : 0.15))))
+                .overlay(Capsule().fill(.white.opacity(strong && hover ? 0.18 : 0)).allowsHitTesting(false))
+                .animation(Move.hover, value: hover)
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.92))
         .onHover { hover = $0 }
     }
 }
@@ -641,6 +698,7 @@ struct ShelfView: View {
     let hub: Hub
     /// Where the AirDrop tile ends, measured from the panel's left edge (drops are hit-tested in IslandContainer).
     static let airDropEdge: CGFloat = 22 + 104 + 7
+    @State private var hoverAirDrop = false
 
     var body: some View {
         let shelf = hub.shelf
@@ -652,27 +710,36 @@ struct ShelfView: View {
                 }
                 .foregroundStyle(hub.overAirDrop ? .black : shelf.available.isEmpty && !hub.dropTarget ? Theme.faint : .white)
                 .frame(width: 104).frame(maxHeight: .infinity)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hub.overAirDrop ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.card)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hub.overAirDrop ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.white.opacity(hoverAirDrop && !shelf.available.isEmpty ? 0.13 : 0.08))))
+                .scaleEffect(hub.overAirDrop ? 1.04 : 1)
+                .animation(Move.travel, value: hub.overAirDrop)
+                .animation(Move.hover, value: hoverAirDrop)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle(scale: 0.95))
+            .onHover { hoverAirDrop = $0 }
             .disabled(shelf.available.isEmpty && !hub.dropTarget)
             .help(shelf.available.isEmpty ? "Drop files here to AirDrop them" : "AirDrop everything on the shelf")
 
-            VStack(spacing: 6) {
-                if shelf.items.isEmpty { empty } else { files }
+            ZStack {
+                if shelf.items.isEmpty { empty.melts() } else { files.melts() }
             }
+            .animation(Move.melt, value: shelf.items.isEmpty)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(hub.dropTarget && !hub.overAirDrop ? Theme.accent : .white.opacity(shelf.items.isEmpty ? 0.2 : 0.08),
                               style: StrokeStyle(lineWidth: hub.dropTarget && !hub.overAirDrop ? 2 : 1, dash: shelf.items.isEmpty ? [6, 5] : [])))
+            .animation(Move.hover, value: hub.dropTarget)
+            .animation(Move.hover, value: hub.overAirDrop)
         }
         .overlay(alignment: .bottom) {
             if let note = shelf.note {
                 Text(note).font(.system(size: 11, weight: .medium)).padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Capsule().fill(Color(white: 0.2))).padding(.bottom, 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(Move.travel, value: shelf.note)
     }
 
     private var empty: some View {
@@ -695,13 +762,14 @@ struct ShelfView: View {
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
                         .overlay(FileDragArea(hub: hub, ids: hub.shelf.items.map(\.id), label: "Drag all files"))
                 }
-                Button("Clear") { hub.shelf.clear() }.buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
+                Button("Clear") { hub.shelf.clear() }.buttonStyle(PressStyle()).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.dim)
                     .help("Take everything off the shelf. Your files stay where they are.")
             }
             .padding(.horizontal, 12).padding(.top, 8)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) { ForEach(hub.shelf.items) { ShelfTile(hub: hub, item: $0) } }
+                HStack(spacing: 4) { ForEach(hub.shelf.items) { ShelfTile(hub: hub, item: $0).transition(.scale(scale: 0.7).combined(with: .opacity)) } }
                     .padding(.horizontal, 8)
+                    .animation(Move.travel, value: hub.shelf.items.map(\.id))
             }
             .frame(maxHeight: .infinity)
         }
@@ -733,12 +801,14 @@ struct ShelfTile: View {
                 Button { hub.shelf.remove([item.id]) } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 14)).symbolRenderingMode(.palette).foregroundStyle(.black, .white.opacity(0.9))
                 }
-                .buttonStyle(.plain).padding(3)
+                .buttonStyle(PressStyle(scale: 0.8)).padding(3)
+                .transition(.scale(scale: 0.4).combined(with: .opacity))
                 .help("Take off the shelf")
                 .accessibilityLabel("Take \(name) off the shelf")
             }
         }
         .onHover { hover = $0 }
+        .animation(Move.hover, value: hover)
     }
 }
 
@@ -752,13 +822,16 @@ struct MirrorView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card)
             switch m.status {
-            case .running: picture
-            case .off, .asking: message("web.camera", "Starting the camera…", nil, nil)
+            case .running: picture.transition(.opacity)
+            // Off is only seen on the way out: nothing to say.
+            case .off: EmptyView()
+            case .asking: message("web.camera", "Starting the camera…", nil, nil)
             case .denied: message("web.camera", "Camera access is off", "Open Privacy Settings") { Privacy.open(.camera) }
             case .noCamera: message("web.camera", "No camera found", nil, nil)
             case .failed: message("exclamationmark.triangle", "The camera didn’t start", "Try Again") { m.stop(); m.start() }
             }
         }
+        .animation(.smooth(duration: 0.45), value: m.status == .running)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .frame(width: 256)
         .frame(maxWidth: .infinity)

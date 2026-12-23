@@ -40,9 +40,10 @@ With the keyboard: ⌃⌥N opens it on the display your pointer is on, ← and �
 
 ## Make it yours
 
-Everything here is in Settings, and changes show in the notch right away.
+Everything here is in Settings, and changes show in the notch right away. **Open the Notch** on the Look page keeps it open while you choose.
 
 - **Motion:** smooth, snappy or bouncy.
+- **Material:** black, or Liquid Glass on macOS 26 or later: frosted or clear, as see-through as you like.
 - **Color:** eight accents. The music can take its color from the cover, with a soft glow behind it.
 - **Shape:** compact, regular or wide, with square to round corners.
 - **Opening:** click or just point. The light, the trackpad tap and swipes can each be turned off, and the shortcut can be any you like.

@@ -238,7 +238,9 @@ enum Snapshot {
     /// Film strips of the real panel, drawn from its real layers, far off screen: opening, closing and pointing at it.
     static func film(_ hub: Hub, to url: URL) {
         let owner = Islands(hub: hub)
-        for (name, s) in [("notch", laptop), ("top", external)] {
+        for (name, s, material) in [("notch", laptop, Material.black), ("top", external, .black), ("glass", laptop, .glass)] {
+            hub.store.settings.material = material
+            defer { hub.store.settings.material = .black }
             let screen = ScreenInfo(id: s.id, frame: s.frame.offsetBy(dx: -30000, dy: 0), notch: s.notch?.offsetBy(dx: -30000, dy: 0), menuBarHeight: s.menuBarHeight)
             let i = Island(screen: screen, hub: hub, owner: owner)
             i.show()

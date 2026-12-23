@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0
+
+Smoother everywhere, and a glass look.
+
+- **Liquid Glass** (macOS 26 or later): Settings > Look > Material turns the open panel into glass, frosted or clear, with a slider for how much shows through. The black of the notch turns into glass as the panel opens.
+- **Every click answers.** Buttons give under a press and spring back, highlights fade in and out, play turns into pause, and skip buttons jump the way they skip. Play and pause react at once instead of waiting for the player.
+- **Tabs glide.** One highlight slides to the tab you pick, and the contents melt into each other.
+- **Opening and closing** come into focus as they grow out of the notch. Pull with two fingers and the notch follows them before it lets go.
+- **Music:** the cover sits back while paused, new songs and covers fade in, and the position moves evenly instead of ticking.
+- **Shelf:** files pop in and out, and the rest make room.
+- Corners curve like the hardware's.
+- **Open the Notch** in Settings > Look keeps it open while you choose.
+- Fixed: a click that just missed a button could close the panel.
+
 ## 1.1.0
 
 The notch moves the way it should, and you can make it yours.

@@ -74,6 +74,10 @@ final class Hub {
     func closed() {
         audio.set(on: false)
         mirror.stop()
+    }
+
+    /// The panel is out of sight. Only now, so you don't see it change tabs on its way in.
+    func settled() {
         if tab == .mirror || !store.settings.rememberTab { tab = store.settings.tabs.first(where: { $0 != .mirror }) ?? store.settings.tabs.first ?? .home }
     }
 

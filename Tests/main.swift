@@ -163,6 +163,47 @@ do {
     check(a.pose == open && !a.moving, "finish")
 }
 
+// MARK: - Glass
+
+do {
+    var s = AppSettings()
+    check(s.material == .black && !s.isGlass, "black unless you choose glass")
+    s.material = .glass
+    check(s.isGlass == AppSettings.glassExists, "glass where macOS has it")
+    s.transparency = 0
+    let dark = s.glassTint
+    s.transparency = 1
+    check(dark > 0.8 && s.glassTint > 0 && s.glassTint < 0.1, "from nearly black to nearly clear, never without a trace of tint")
+    let wild = try! JSONDecoder.notchsill.decode(AppSettings.self, from: Data(#"{"transparency":7,"material":"wood","glassStyle":3}"#.utf8))
+    check(wild.transparency == 1 && wild.material == .black && wild.glassStyle == .frosted, "nonsense in the file is ignored")
+    var m = NotchMotion(Layout.pose(laptop, .none, open: false, hover: true))
+    check(m.glassiness == 0, "the closed notch is black")
+    m.aim(at: Layout.pose(laptop, .none, open: true, hover: false), feel: .smooth)
+    while m.moving { m.step(1.0 / 120) }
+    check(m.glassiness == 1, "the open panel is glass")
+}
+
+// MARK: - Fingers and focus
+
+do {
+    let rest = Layout.pose(laptop, .none, open: false, hover: true), open = Layout.pose(laptop, .none, open: true, hover: false)
+    check(Layout.pulled(rest, by: 0) == rest, "no pull, no change")
+    var last = rest.height
+    for d in stride(from: 5.0, through: 200, by: 5) {
+        let p = Layout.pulled(rest, by: d)
+        check(p.height > last && p.height - rest.height < d, "gives, but less than the fingers move")
+        last = p.height
+    }
+    check(last - rest.height < 42, "and never far")
+    check(Layout.pulled(open, by: -30).height < open.height, "pushed up, the panel gets shorter")
+    var m = NotchMotion(Layout.pose(laptop, .none, open: false, hover: false))
+    m.aim(at: open, feel: .smooth)
+    check(m.contentBlur == 14, "arrives out of focus")
+    var before = m.contentBlur
+    while m.moving { m.step(1.0 / 120); check(m.contentBlur <= before, "only gets sharper"); before = m.contentBlur }
+    check(m.contentBlur == 0, "and ends sharp")
+}
+
 // MARK: - Choices
 
 do {

@@ -18,7 +18,7 @@ enum Feel: String, Codable, CaseIterable, Sendable {
 
     var opening: Spring {
         switch self {
-        case .smooth: Spring(response: 0.42, damping: 0.86)
+        case .smooth: Spring(response: 0.46, damping: 0.82)
         case .snappy: Spring(response: 0.27, damping: 0.92)
         case .bouncy: Spring(response: 0.44, damping: 0.68)
         }
@@ -26,7 +26,7 @@ enum Feel: String, Codable, CaseIterable, Sendable {
 
     var closing: Spring {
         switch self {
-        case .smooth: Spring(response: 0.36, damping: 1)
+        case .smooth: Spring(response: 0.38, damping: 1)
         case .snappy: Spring(response: 0.24, damping: 1)
         case .bouncy: Spring(response: 0.38, damping: 0.88)
         }
@@ -35,7 +35,7 @@ enum Feel: String, Codable, CaseIterable, Sendable {
     /// The small swell under the pointer, and the wings beside the notch.
     var small: Spring {
         switch self {
-        case .smooth: Spring(response: 0.30, damping: 0.78)
+        case .smooth: Spring(response: 0.32, damping: 0.74)
         case .snappy: Spring(response: 0.20, damping: 0.9)
         case .bouncy: Spring(response: 0.32, damping: 0.6)
         }
@@ -110,10 +110,11 @@ struct NotchMotion: Sendable {
 
     /// Heads for a new pose from wherever it is, at the speed it has. With Reduce Motion the shape is simply there and only
     /// its content fades.
-    mutating func aim(at p: Pose, feel: Feel, reduceMotion: Bool = false) {
+    mutating func aim(at p: Pose, feel: Feel, reduceMotion: Bool = false, following: Bool = false) {
         let opening = p.out > target.out, closing = p.out < target.out
         // A swell or a wing while the panel is still on its way in keeps the panel's spring.
-        let base = p.out > 0.5 ? feel.opening : closing || out.value > 0.2 ? feel.closing : feel.small
+        // Under your fingers it keeps up with them.
+        let base = following ? Spring(response: 0.14, damping: 1) : p.out > 0.5 ? feel.opening : closing || out.value > 0.2 ? feel.closing : feel.small
         target = p
         var tall = base
         // Out sideways first and then down; in again the other way around.
@@ -173,6 +174,18 @@ struct NotchMotion: Sendable {
 
     /// What sits beside the notch waits until the panel is nearly gone, so it never floats on a big empty shape.
     var besideOpacity: Double { pose.beside * min(max(1 - out.value / 0.25, 0), 1) }
+
+    /// With glass: the black of the notch turns into glass as the panel leaves it, and back.
+    var glassiness: Double {
+        let k = min(max((out.value - 0.04) / 0.5, 0), 1)
+        return k * k * (3 - 2 * k)
+    }
+
+    /// How out of focus the content is while it arrives or leaves, in points.
+    var contentBlur: Double {
+        let k = 1 - pose.content
+        return k < 0.03 ? 0 : 14 * k
+    }
 
     /// The content comes out of the notch with the shape.
     var contentScale: Double { 0.72 + 0.28 * out.value }

@@ -151,6 +151,15 @@ enum Layout {
         return p
     }
 
+    /// The shape follows two fingers a little before it lets go: longer and wider when pulled down, shorter when pushed up.
+    static func pulled(_ p: Pose, by d: Double) -> Pose {
+        let give = d * 0.6 / (1 + abs(d) / 70)
+        var p = p
+        p.height += give
+        p.width += give * 1.4
+        return p
+    }
+
     /// What the closed notch shows on this display. Over a full-screen app, only what you just did: a volume key or a drag.
     static func activity(_ a: Activity, on s: ScreenInfo, over: FullScreenChoice) -> Activity {
         guard s.fullScreen, over != .same else { return a }
@@ -170,6 +179,29 @@ enum Layout {
         case .notchOnly: unique.contains { $0.notch != nil } ? unique.filter { $0.notch != nil } : Array(unique.prefix(1))
         }
         return chosen.filter { over != .never || !$0.fullScreen }
+    }
+}
+
+/// What the open panel is made of. The closed notch is always black, like the hardware it continues.
+enum Material: String, Codable, CaseIterable, Sendable {
+    case black, glass
+
+    var title: String {
+        switch self {
+        case .black: "Black"
+        case .glass: "Liquid Glass"
+        }
+    }
+}
+
+enum GlassStyle: String, Codable, CaseIterable, Sendable {
+    case frosted, clear
+
+    var title: String {
+        switch self {
+        case .frosted: "Frosted"
+        case .clear: "Clear"
+        }
     }
 }
 

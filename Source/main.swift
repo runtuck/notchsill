@@ -20,7 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         actions.changed = { [weak self] in self?.settingsChanged() }
-        actions.preview = { [weak self] in self?.islands.toggle() }
+        actions.preview = { [weak self] on in self?.islands.preview(on, near: self?.settingsWindow) }
+        islands.previewChanged = { [weak self] on in self?.actions.previewing = on }
         hub.openSettings = { [weak self] in self?.showSettings() }
         hub.start()
         islands.start()
@@ -187,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowWillClose(_ notification: Notification) {
         let closing = notification.object as? NSWindow
+        if closing === settingsWindow { islands.preview(false, near: nil) }
         let others = [settingsWindow, welcomeWindow].compactMap { $0 }.filter { $0 !== closing && $0.isVisible }
         // Back to a menu bar–only app once its windows close.
         if others.isEmpty { NSApp.setActivationPolicy(.accessory) }

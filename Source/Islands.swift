@@ -46,6 +46,17 @@ final class IslandContainer: NSView {
     private let clip = NSView()
     private let closedBox = NSView()
     private let openBox = NSView()
+    /// Drawn by the window server like macOS's own blurs. If a future macOS drops it, the content just fades.
+    private let blur: NSObject? = {
+        guard let c = NSClassFromString("CAFilter") as? NSObject.Type, c.responds(to: Selector(("filterWithType:"))),
+              let f = c.perform(Selector(("filterWithType:")), with: "gaussianBlur")?.takeUnretainedValue() as? NSObject else { return nil }
+        f.setValue("blur", forKey: "name")
+        f.setValue(0, forKey: "inputRadius")
+        return f
+    }()
+    private var blurring = false
+    /// Liquid Glass behind the open panel, only while you chose it (macOS 26 and later).
+    private var glass: NSView?
     /// In screen coordinates.
     private(set) var canvas = CGRect.zero
 
@@ -71,6 +82,43 @@ final class IslandContainer: NSView {
         layer?.addSublayer(light)
         shape.zPosition = -1
         light.zPosition = 1
+    }
+
+    func style(_ s: AppSettings) {
+        guard #available(macOS 26, *), s.isGlass else {
+            glass?.removeFromSuperview()
+            glass = nil
+            return
+        }
+        let g = glass as? NSGlassEffectView ?? {
+            let g = NSGlassEffectView()
+            g.contentView = NSView()
+            g.wantsLayer = true
+            g.isHidden = true
+            addSubview(g, positioned: .below, relativeTo: clip)
+            g.layer?.zPosition = -2
+            glass = g
+            return g
+        }()
+        let style: NSGlassEffectView.Style = s.glassStyle == .clear ? .clear : .regular
+        if g.style != style { g.style = style }
+        let tint = NSColor.black.withAlphaComponent(s.glassTint)
+        if g.tintColor != tint { g.tintColor = tint }
+    }
+
+    /// The glass has the shape's sides and lower corners. Its top edge is above the screen, so it hangs from it.
+    private func drawGlass(_ m: NotchMotion, _ p: Pose) -> Double {
+        guard #available(macOS 26, *), let g = glass as? NSGlassEffectView else { return 0 }
+        let k = m.glassiness
+        if g.isHidden != (k <= 0) { g.isHidden = k <= 0 }
+        guard k > 0 else { return 0 }
+        let mid = shape.frame.minX + canvas.width / 2, top = shape.frame.minY + canvas.height, over = p.radius + 12
+        let w = max(p.width - 2 * p.flare, 1)
+        let r = CGRect(x: mid - w / 2, y: top - p.height, width: w, height: p.height + over)
+        if g.frame != r { g.frame = r }
+        let c = min(p.radius, w / 2)
+        if abs(g.cornerRadius - c) > 0.01 { g.cornerRadius = c }
+        return k
     }
 
     func setCanvas(_ r: CGRect) {
@@ -109,11 +157,13 @@ final class IslandContainer: NSView {
         CATransaction.setDisableActions(true)
         shape.path = path
         cut.path = path
-        shape.opacity = Float(m.shade)
+        let clear = drawGlass(m, p)
+        shape.opacity = Float(m.shade * (1 - clear))
         shape.shadowPath = path
         shape.shadowOpacity = Float(0.45 * min(max(p.out, 0), 1))
         fade(closedBox, m.besideOpacity)
         fade(openBox, m.contentOpacity)
+        focus(m.moving && m.contentOpacity > 0 ? m.contentBlur : 0)
         let k = m.contentScale
         openBox.layer?.sublayerTransform = k == 1 ? CATransform3DIdentity
             : CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(mid, h, 0), k, k, 1), -mid, -h, 0)
@@ -124,6 +174,14 @@ final class IslandContainer: NSView {
         light.backgroundColor = accent
         light.opacity = Float(p.light)
         CATransaction.commit()
+    }
+
+    /// No filter at all at rest, so text is exactly as sharp as anywhere else.
+    private func focus(_ radius: Double) {
+        guard let blur, let l = openBox.layer, blurring || radius > 0 else { return }
+        if radius <= 0 { l.filters = nil; blurring = false; return }
+        if !blurring { l.filters = [blur]; blurring = true }
+        l.setValue(radius, forKeyPath: "filters.blur.inputRadius")
     }
 
     private func fade(_ v: NSView, _ a: Double) {
@@ -152,7 +210,12 @@ final class IslandContainer: NSView {
     override func mouseEntered(with event: NSEvent) { island?.pointer(inside: true) }
     override func mouseExited(with event: NSEvent) { island?.pointer(inside: false) }
     // The second click of a double click must not close what the first one opened.
-    override func mouseDown(with event: NSEvent) { if event.clickCount == 1 { island?.clicked() } }
+    // An open panel closes only on the notch: a click that just misses a button does nothing.
+    override func mouseDown(with event: NSEvent) {
+        guard event.clickCount == 1, let island else { return }
+        if island.model.open, !island.notchOnScreen.contains(window?.convertPoint(toScreen: event.locationInWindow) ?? .zero) { return }
+        island.clicked()
+    }
     override func scrollWheel(with event: NSEvent) { if island?.swiped(event) != true { super.scrollWheel(with: event) } }
 
     // While closed, every click opens the panel. While open, the views get them, except on the notch itself.
@@ -245,6 +308,8 @@ final class Island: NSObject {
     /// One swipe does one thing.
     private var swipe = CGSize.zero
     private var swipeDone = true
+    /// How far two fingers have pulled the notch down (or pushed the panel up) without letting it go yet.
+    private var pull = 0.0
     private let born = ProcessInfo.processInfo.systemUptime
     #if UITEST
     var frames: [(CFTimeInterval, Pose)] = []
@@ -281,6 +346,7 @@ final class Island: NSObject {
         panel.contentView = container
         container.build(closed: host(ClosedStage(hub: hub, model: model)), open: host(OpenStage(hub: hub, model: model)))
         container.registerForDraggedTypes(DropReader.types)
+        container.style(hub.store.settings)
     }
 
     private func host<V: View>(_ v: V) -> NSView {
@@ -301,7 +367,7 @@ final class Island: NSObject {
         hover?.cancel()
         stopLink()
         stopWatch()
-        if model.open { model.open = false; owner.panelClosed() }
+        if model.open { model.open = false; owner.panelClosed(); hub.settled() }
         container.island = nil
         panel.onKey = { _ in false }
         panel.orderOut(nil)
@@ -342,7 +408,7 @@ final class Island: NSObject {
     }
 
     /// A setting changed: the new size, corners or color show right away, even while open.
-    func restyle() { apply(animated: true) }
+    func restyle() { container.style(settings); apply(animated: true) }
 
     /// The black shape's size for where it is heading, on the screen.
     var shapeOnScreen: NSRect {
@@ -360,7 +426,9 @@ final class Island: NSObject {
     /// everything has stopped, and the canvas stays put on the screen through both.
     private func apply(animated: Bool) {
         let s = settings
-        let pose = Layout.pose(model.screen, model.activity, open: model.open, hover: model.hovering, light: s.hoverLight, width: s.width.points, corners: s.corners)
+        var pose = Layout.pose(model.screen, model.activity, open: model.open, hover: model.hovering, light: s.hoverLight, width: s.width.points, corners: s.corners)
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if pull != 0, !still { pose = Layout.pulled(pose, by: pull) }
         if model.activity != .none && !model.open { model.shown = model.activity }
         if model.open || model.hovering { model.mounted = true }
         let canvas = Layout.canvas(model.screen, width: s.width.points)
@@ -375,7 +443,7 @@ final class Island: NSObject {
         startLink()
         fit()
         if model.open { container.warm() }
-        motion.aim(at: pose, feel: s.feel, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        motion.aim(at: pose, feel: s.feel, reduceMotion: still, following: pull != 0)
         container.draw(motion, accent: accent)
         container.updateTrackingAreas()
     }
@@ -391,6 +459,7 @@ final class Island: NSObject {
         fit()
         if !model.open {
             if !model.hovering { model.mounted = false }
+            owner.settled()
             model.shown = model.activity
             // Gives the keyboard back. Only now: hiding the window for an instant would show in the middle of the closing.
             if panel.isKeyWindow { panel.orderOut(nil); panel.orderFrontRegardless() }
@@ -466,6 +535,7 @@ final class Island: NSObject {
             owner.closeAll(except: self)
             hub.opened()
             byKey = key
+            pull = 0
             model.open = true
             apply(animated: true)
             startWatch()
@@ -479,6 +549,7 @@ final class Island: NSObject {
         hover = nil
         guard model.open else { return }
         byKey = false
+        pull = 0
         model.open = false
         // Closed with the pointer still on the notch: it stays lit, ready to open again.
         model.hovering = notchOnScreen.contains(NSEvent.mouseLocation)
@@ -487,7 +558,7 @@ final class Island: NSObject {
         owner.panelClosed()
     }
 
-    var holding: Bool { owner.menuOpen || hub.draggingOut || hub.dropTarget }
+    var holding: Bool { owner.previewing || owner.menuOpen || hub.draggingOut || hub.dropTarget }
 
     /// Stays when the pointer leaves: opened with the keyboard, or because you chose to close it yourself.
     private var staying: Bool { byKey || settings.closeOn == .click }
@@ -524,6 +595,7 @@ final class Island: NSObject {
 
     private func unhover() {
         guard model.hovering, !model.open else { return }
+        pull = 0
         model.hovering = false
         stopWatch()
         apply(animated: true)
@@ -545,18 +617,29 @@ final class Island: NSObject {
     func swiped(_ e: NSEvent) -> Bool {
         guard settings.swipes, e.hasPreciseScrollingDeltas else { return false }
         if e.phase == .began || e.phase == .mayBegin { swipe = .zero; swipeDone = false }
+        if e.phase == .ended || e.phase == .cancelled { swipeDone = true; pulled(0) }
         guard !swipeDone, e.phase != [] else { return true }
         // The way the fingers move, whichever way you have scrolling set.
         let way: CGFloat = e.isDirectionInvertedFromDevice ? 1 : -1
         swipe.width += e.scrollingDeltaX * way
         swipe.height += e.scrollingDeltaY * way
-        if abs(swipe.height) > 26, abs(swipe.height) > abs(swipe.width) * 1.5 {
+        if abs(swipe.height) > 30, abs(swipe.height) > abs(swipe.width) * 1.5 {
             if swipe.height > 0, !model.open { swipeDone = true; open() } else if swipe.height < 0, model.open { swipeDone = true; close() }
         } else if model.open, abs(swipe.width) > 44, abs(swipe.width) > abs(swipe.height) * 1.5 {
             swipeDone = true
+            pulled(0)
             hub.step(swipe.width < 0 ? 1 : -1)
+            if settings.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        } else if abs(swipe.height) > abs(swipe.width) * 1.2 {
+            pulled(model.open ? min(swipe.height, 0) : max(swipe.height, 0))
         }
         return true
+    }
+
+    private func pulled(_ d: Double) {
+        guard d != pull else { return }
+        pull = d
+        apply(animated: true)
     }
 
     private func schedule(after: Double, _ body: @escaping @MainActor () -> Void) {
@@ -648,6 +731,22 @@ final class Islands {
     private var dragEnd: Timer?
     private var dragCount = NSPasteboard(name: .drag).changeCount
     private var dragLooked: TimeInterval = 0
+    /// Held open next to Settings, so you can see a change as you make it.
+    private(set) var previewing = false
+
+    func preview(_ on: Bool, near window: NSWindow?) {
+        guard on != previewing else { return }
+        previewing = on
+        if on {
+            let id = window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+            (id.flatMap { islands[$0] } ?? islands.values.first)?.open()
+        } else {
+            closeAll(except: nil)
+        }
+        previewChanged(on)
+    }
+    var previewChanged: (Bool) -> Void = { _ in }
+
     /// How often something was missing or misplaced and put back.
     private(set) var repairs = 0
 
@@ -750,7 +849,12 @@ final class Islands {
 
     func closeAll(except: Island?) { for i in islands.values where i !== except { i.close() } }
     func panelOpened() {}
-    func panelClosed() { if !islands.values.contains(where: { $0.model.open }) { hub.closed() } }
+    func panelClosed() {
+        if previewing { previewing = false; previewChanged(false) }
+        if !islands.values.contains(where: { $0.model.open }) { hub.closed() }
+    }
+
+    func settled() { if !islands.values.contains(where: { $0.model.open }) { hub.settled() } }
 
     /// The keyboard shortcut: opens on the display with the pointer.
     func toggle() {

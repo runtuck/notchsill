@@ -39,7 +39,8 @@ final class AppActions {
     var hotkeyTaken = false
     /// Waiting for you to press a new shortcut: the current one is let go so it can be pressed too.
     var recording = false
-    @ObservationIgnored var preview: () -> Void = {}
+    @ObservationIgnored var preview: (Bool) -> Void = { _ in }
+    var previewing = false
     /// Called after any setting changes.
     @ObservationIgnored var changed: () -> Void = {}
 
@@ -235,9 +236,26 @@ struct SettingsView: View {
                 NotchPreview(hub: hub)
                     .listRowInsets(EdgeInsets())
                 HStack {
-                    note("Changes show in the notch right away.")
+                    note(app.previewing ? "The notch stays open while you choose." : "Open the notch to watch your changes in it.")
                     Spacer()
-                    Button("Open the Notch") { app.preview() }
+                    Button(app.previewing ? "Close the Notch" : "Open the Notch") { app.preview(!app.previewing) }
+                }
+            }
+            Section("Material") {
+                if AppSettings.glassExists {
+                    Picker("Panel", selection: app.binding(\.material)) { ForEach(Material.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+                    if s.material == .glass {
+                        Picker("Glass", selection: app.binding(\.glassStyle)) { ForEach(GlassStyle.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+                        LabeledContent("Transparency") {
+                            HStack {
+                                Slider(value: app.binding(\.transparency), in: 0 ... 1) { Text("Transparency") }.labelsHidden().frame(width: 200)
+                                Text(s.transparency.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit().frame(width: 42, alignment: .trailing)
+                            }
+                        }
+                        note("The closed notch stays black. Text is easiest to read with Frosted glass or less transparency.")
+                    }
+                } else {
+                    note("Liquid Glass needs macOS 26 or later.")
                 }
             }
             Section("Color") {
@@ -259,6 +277,7 @@ struct SettingsView: View {
                 note("With Reduce Motion on in System Settings, the panel fades instead.")
             }
         }
+        .onDisappear { app.preview(false) }
     }
 
     private func swatch(_ a: Accent, _ on: Bool) -> some View {
@@ -266,9 +285,10 @@ struct SettingsView: View {
             Circle().fill(Color(rgb: a.rgb)).frame(width: 18, height: 18)
                 .overlay(Circle().strokeBorder(.black.opacity(0.15)))
                 .padding(3)
-                .overlay(Circle().strokeBorder(Color.primary.opacity(on ? 0.75 : 0), lineWidth: 2))
+                .overlay(Circle().strokeBorder(Color.primary.opacity(on ? 0.75 : 0), lineWidth: 2).scaleEffect(on ? 1 : 0.8))
+                .animation(Move.travel, value: on)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.86))
         .help(a.title)
         .accessibilityLabel(a.title)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -342,6 +362,20 @@ struct SettingsView: View {
     }
 }
 
+struct PreviewMaterial: ViewModifier {
+    let settings: AppSettings
+    let shape: NotchShape
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), settings.isGlass {
+            let tint = Color.black.opacity(settings.glassTint)
+            content.clipShape(shape).glassEffect((settings.glassStyle == .clear ? Glass.clear : .regular).tint(tint), in: shape).environment(\.colorScheme, .dark)
+        } else {
+            content.background(.black).clipShape(shape)
+        }
+    }
+}
+
 /// The panel in miniature, with your color, width and corners.
 struct NotchPreview: View {
     let hub: Hub
@@ -370,8 +404,7 @@ struct NotchPreview: View {
             .padding(EdgeInsets(top: 6, leading: 15, bottom: 12, trailing: 15))
             .frame(width: w, height: 103, alignment: .top)
             .background { if s.glow { RadialGradient(colors: [music.opacity(0.32), .clear], center: UnitPoint(x: 0.2, y: 0.65), startRadius: 0, endRadius: 110) } }
-            .background(.black)
-            .clipShape(NotchShape(flare: 4, radius: s.corners * k))
+            .modifier(PreviewMaterial(settings: s, shape: NotchShape(flare: 4, radius: s.corners * k)))
         }
         .frame(height: 140)
         .animation(.spring(response: s.feel.opening.response, dampingFraction: s.feel.opening.damping), value: s)

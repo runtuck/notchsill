@@ -11,6 +11,7 @@ Notes for AI coding agents (and humans) working on Notchsill. Start with `README
 - The shelf never copies, moves or deletes your files. Only its own saved copies in `Dropped/` are deleted, at launch.
 - The update check in `Source/Updater.swift` is the only network code.
 - No window may open by itself over a full-screen app: see `Source/Windows.swift`. The notch panel is there but draws nothing until pointed at (`Layout.activity`).
+- Buttons use `PressStyle`, swaps use `melts()`, and timings come from `Move`, all in `Source/Touch.swift`. The focus blur is the private `CAFilter`, guarded: without it content only fades.
 - Motion: `Source/Motion.swift` works out every frame, and `IslandContainer` draws it on a canvas that stays still on the screen. Never animate the window's frame or resize it during a SwiftUI animation: that made 1.0 slide in from the side.
 - `./build.sh uitest` + `tools/uitest.sh` drive the real app with commands and take pictures of its own windows. It and `-D SNAPSHOT` builds are never shipped.
 - Release zips are signed (Ed25519) by `tools/sign_release.swift`; the private key lives at `~/.config/runtuck/notchsill-signing.key`. The code-signing identity lives in `~/.config/runtuck/notchsill-codesign` (made by `tools/make_codesign_identity.sh`). Never commit either.

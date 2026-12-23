@@ -37,6 +37,11 @@ struct AppSettings: Codable, Equatable, Sendable {
     var accent: Accent = .amber
     var coverColors = true
     var glow = true
+    /// Liquid Glass needs macOS 26; before that the panel stays black whatever is saved here.
+    var material: Material = .black
+    var glassStyle: GlassStyle = .frosted
+    /// How much shows through the glass, 0 to 1.
+    var transparency = 0.6
     var width: PanelWidth = .regular
     var corners = 26.0
     /// The song's name beside the notch, not just its cover.
@@ -80,6 +85,9 @@ struct AppSettings: Codable, Equatable, Sendable {
         accent = value(.accent, d.accent)
         coverColors = value(.coverColors, d.coverColors)
         glow = value(.glow, d.glow)
+        material = value(.material, d.material)
+        glassStyle = value(.glassStyle, d.glassStyle)
+        transparency = min(max(value(.transparency, d.transparency), 0), 1)
         width = value(.width, d.width)
         corners = min(max(value(.corners, d.corners), Layout.corners.lowerBound), Layout.corners.upperBound)
         showTitle = value(.showTitle, d.showTitle)
@@ -105,6 +113,11 @@ struct AppSettings: Codable, Equatable, Sendable {
         if mirror { out.append(.mirror) }
         return HubTab.order(tabOrder).filter(out.contains)
     }
+
+    static var glassExists: Bool { if #available(macOS 26, *) { true } else { false } }
+    var isGlass: Bool { material == .glass && Self.glassExists }
+    /// The dark tint in the glass. Even fully see-through keeps a trace of it, so white text stays readable.
+    var glassTint: Double { 0.08 + 0.77 * (1 - transparency) }
 
     var resting: Bool { restLeft != .nothing || restRight != .nothing }
     var showsBattery: Bool { restLeft == .battery || restRight == .battery }
