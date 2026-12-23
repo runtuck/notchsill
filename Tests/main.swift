@@ -169,6 +169,12 @@ do {
     check(!Layout.hits(r, CGPoint(x: 200, y: 961)) && !Layout.hits(r, CGPoint(x: 99, y: 980)), "beside and below it isn't")
 }
 
+do {
+    for gap in [0.05, 0.2, 0.3, 0.45, 0.5] { check(!Layout.clickCounts(since: gap, doubleClick: 0.5), "a double click \(gap) s apart counts once") }
+    check(Layout.clickCounts(since: 0.6, doubleClick: 0.5) && Layout.clickCounts(since: 100, doubleClick: 0.5), "a later click counts")
+    check(!Layout.clickCounts(since: 0.3, doubleClick: 0.15), "however fast you set double clicks")
+}
+
 // MARK: - Glass
 
 do {

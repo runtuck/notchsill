@@ -211,10 +211,10 @@ final class IslandContainer: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { island?.pointer(inside: true) }
     override func mouseExited(with event: NSEvent) { island?.pointer(inside: false) }
-    // The second click of a double click must not close what the first one opened.
+    // The second click of a double click, however slow, must not undo what the first one did.
     // An open panel closes only on the notch: a click that just misses a button does nothing.
     override func mouseDown(with event: NSEvent) {
-        guard let island, event.clickCount == 1 || event.timestamp - toggled > 0.25 else { return }
+        guard let island, Layout.clickCounts(since: event.timestamp - toggled, doubleClick: NSEvent.doubleClickInterval) else { return }
         if island.model.open, !Layout.hits(island.notchOnScreen, window?.convertPoint(toScreen: event.locationInWindow) ?? .zero) { return }
         toggled = event.timestamp
         island.clicked()

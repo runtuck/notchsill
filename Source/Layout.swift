@@ -119,6 +119,12 @@ enum Layout {
         p.x >= r.minX && p.x <= r.maxX && p.y >= r.minY && p.y <= r.maxY
     }
 
+    /// Whether a click on the notch does something. Right after one that opened or closed it, a second click is the rest of a
+    /// double click (or impatience), and would only undo the first.
+    static func clickCounts(since last: Double, doubleClick: Double) -> Bool {
+        last > max(doubleClick, 0.35) || last < 0
+    }
+
     /// The same place, allowing for macOS rounding a frame.
     static func same(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1

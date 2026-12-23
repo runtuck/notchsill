@@ -287,9 +287,9 @@ enum Snapshot {
             // A double click opens it once, and a third click a moment later closes it.
             i.model.hovering = true
             i.restyle(); settle()
-            click(CGPoint(x: n.midX, y: top - 10)); click(CGPoint(x: n.midX, y: top - 10), count: 2, after: 0.1)
+            click(CGPoint(x: n.midX, y: top - 10)); click(CGPoint(x: n.midX, y: top - 10), count: 2, after: 0.42)
             if !i.model.open { dead.append("\(name) a double click closed what it opened") }
-            click(CGPoint(x: n.midX, y: top - 10), count: 3, after: 0.3)
+            click(CGPoint(x: n.midX, y: top - 10), count: 3, after: 0.6)
             if i.model.open { dead.append("\(name) a later click did nothing"); i.close() }
             settle()
             // The tabs answer from the top edge of the screen down.

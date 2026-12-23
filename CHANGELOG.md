@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Fixed: a double click on the notch opened the panel and closed it again, so it looked as if the click had done nothing. It now stays open, however slow the second click is.
+
 ## 1.2.1
 
 - Fixed: clicks at the very top edge of the screen did nothing, on the notch and on an open panel's tabs. That is where the pointer lands when you throw it up there.
