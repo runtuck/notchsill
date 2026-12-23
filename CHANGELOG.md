@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1
+
+- Fixed: clicks at the very top edge of the screen did nothing, on the notch and on an open panel's tabs. That is where the pointer lands when you throw it up there.
+- Fixed: on a display without a notch, clicks near the ends of the lit strip were ignored.
+- Fixed: clicking the notch again right after opening or closing it was ignored.
+
 ## 1.2.0
 
 Smoother everywhere, and a glass look.

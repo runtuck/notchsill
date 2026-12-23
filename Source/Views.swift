@@ -427,6 +427,8 @@ struct TabButton: View {
                 if selected { Capsule().fill(.white.opacity(0.13)).matchedGeometryEffect(id: "pill", in: pill) }
             }
             .animation(Move.hover, value: hover)
+            // Clickable from the edge of the screen down, not just on the pill.
+            .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(scale: 0.88))

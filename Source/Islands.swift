@@ -55,6 +55,8 @@ final class IslandContainer: NSView {
         return f
     }()
     private var blurring = false
+    /// When a click last opened or closed it.
+    private var toggled: TimeInterval = 0
     /// Liquid Glass behind the open panel, only while you chose it (macOS 26 and later).
     private var glass: NSView?
     /// In screen coordinates.
@@ -195,7 +197,7 @@ final class IslandContainer: NSView {
     /// Where the black shape is (or is heading), a little larger so its edge isn't twitchy.
     var hot: NSRect {
         guard let island, let window else { return bounds }
-        return window.convertFromScreen(island.shapeOnScreen).insetBy(dx: -4, dy: -4).intersection(bounds)
+        return window.convertFromScreen(island.touchable).insetBy(dx: -4, dy: -4).intersection(bounds)
     }
 
     override func updateTrackingAreas() {
@@ -212,8 +214,9 @@ final class IslandContainer: NSView {
     // The second click of a double click must not close what the first one opened.
     // An open panel closes only on the notch: a click that just misses a button does nothing.
     override func mouseDown(with event: NSEvent) {
-        guard event.clickCount == 1, let island else { return }
-        if island.model.open, !island.notchOnScreen.contains(window?.convertPoint(toScreen: event.locationInWindow) ?? .zero) { return }
+        guard let island, event.clickCount == 1 || event.timestamp - toggled > 0.25 else { return }
+        if island.model.open, !Layout.hits(island.notchOnScreen, window?.convertPoint(toScreen: event.locationInWindow) ?? .zero) { return }
+        toggled = event.timestamp
         island.clicked()
     }
     override func scrollWheel(with event: NSEvent) { if island?.swiped(event) != true { super.scrollWheel(with: event) } }
@@ -222,8 +225,8 @@ final class IslandContainer: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let island else { return nil }
         let p = convert(point, from: superview)
-        guard island.model.open else { return hot.contains(p) ? self : nil }
-        if island.notchOnScreen.contains(window?.convertPoint(toScreen: convert(p, to: nil)) ?? .zero) { return self }
+        guard island.model.open else { return Layout.hits(hot, p) ? self : nil }
+        if Layout.hits(island.notchOnScreen, window?.convertPoint(toScreen: convert(p, to: nil)) ?? .zero) { return self }
         return super.hitTest(point)
     }
 
@@ -416,6 +419,11 @@ final class Island: NSObject {
         return NSRect(x: Layout.centerX(s) - p.width / 2, y: s.frame.maxY - p.height, width: p.width, height: p.height)
     }
 
+    /// Where the pointer counts as on it. On a display without a notch the lit shape is narrower than the strip that lights it.
+    var touchable: NSRect {
+        model.open ? shapeOnScreen : shapeOnScreen.union(Layout.closedFrame(model.screen, model.activity))
+    }
+
     /// The camera housing, or the same place on a display without one: clicking it closes the open panel.
     var notchOnScreen: NSRect {
         let s = model.screen, w = s.notch?.width ?? Layout.edgeWidth
@@ -552,7 +560,7 @@ final class Island: NSObject {
         pull = 0
         model.open = false
         // Closed with the pointer still on the notch: it stays lit, ready to open again.
-        model.hovering = notchOnScreen.contains(NSEvent.mouseLocation)
+        model.hovering = Layout.hits(notchOnScreen, NSEvent.mouseLocation)
         if !model.hovering { stopWatch() }
         apply(animated: true)
         owner.panelClosed()
@@ -564,10 +572,7 @@ final class Island: NSObject {
     private var staying: Bool { byKey || settings.closeOn == .click }
 
     private var pointerIsInside: Bool {
-        // The very top row of pixels reports a y equal to the display's top edge, which a rect doesn't contain.
-        var r = shapeOnScreen.insetBy(dx: -6, dy: -6)
-        r.size.height += 2
-        return r.contains(NSEvent.mouseLocation)
+        Layout.hits(touchable.insetBy(dx: -6, dy: -6), NSEvent.mouseLocation)
     }
 
     func pointer(inside now: Bool) {

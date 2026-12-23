@@ -163,6 +163,12 @@ do {
     check(a.pose == open && !a.moving, "finish")
 }
 
+do {
+    let r = CGRect(x: 100, y: 962, width: 220, height: 38)
+    check(Layout.hits(r, CGPoint(x: 200, y: 1000)) && !r.contains(CGPoint(x: 200, y: 1000)), "the top row of pixels is part of the notch")
+    check(!Layout.hits(r, CGPoint(x: 200, y: 961)) && !Layout.hits(r, CGPoint(x: 99, y: 980)), "beside and below it isn't")
+}
+
 // MARK: - Glass
 
 do {

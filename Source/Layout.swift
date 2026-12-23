@@ -113,6 +113,12 @@ enum Layout {
         return CGRect(x: x, y: s.frame.maxY - h, width: w, height: h)
     }
 
+    /// Whether a point is in a rect that touches the top of the screen. The very top row of pixels, where a pointer thrown at the
+    /// edge ends up, reports a y equal to the rect's top, which `contains` leaves out.
+    static func hits(_ r: CGRect, _ p: CGPoint) -> Bool {
+        p.x >= r.minX && p.x <= r.maxX && p.y >= r.minY && p.y <= r.maxY
+    }
+
     /// The same place, allowing for macOS rounding a frame.
     static func same(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1

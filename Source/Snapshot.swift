@@ -216,6 +216,7 @@ enum Snapshot {
         hub.shelf.demo(files)
         scene("screenshot-shelf", height: 270, open: true)
 
+        if ProcessInfo.processInfo.environment["NOTCHSILL_CLICKS"] != nil { clicks(hub); return }
         if let film = ProcessInfo.processInfo.environment["NOTCHSILL_FILM_DIR"] {
             hub.show(.home)
             self.film(hub, to: URL(fileURLWithPath: film, isDirectory: true))
@@ -236,6 +237,80 @@ enum Snapshot {
     }
 
     /// Film strips of the real panel, drawn from its real layers, far off screen: opening, closing and pointing at it.
+    /// Clicks every part of the notch and the tabs, in a window that is off every screen, through the same path as real clicks.
+    static func clicks(_ hub: Hub) {
+        let owner = Islands(hub: hub)
+        var tried = 0, dead: [String] = []
+        for (name, s) in [("notch", laptop), ("top", external)] {
+            let screen = ScreenInfo(id: s.id, frame: s.frame.offsetBy(dx: -30000, dy: 0), notch: s.notch?.offsetBy(dx: -30000, dy: 0), menuBarHeight: s.menuBarHeight)
+            let i = Island(screen: screen, hub: hub, owner: owner)
+            i.show()
+            var time = ProcessInfo.processInfo.systemUptime
+            func click(_ p: CGPoint, count: Int = 1, after: Double = 1) {
+                time += after
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let e = NSEvent.mouseEvent(with: type, location: i.panel.convertPoint(fromScreen: p), modifierFlags: [], timestamp: time, windowNumber: i.panel.windowNumber,
+                                               context: nil, eventNumber: tried, clickCount: count, pressure: type == .leftMouseDown ? 1 : 0)!
+                    i.panel.sendEvent(e)
+                }
+                tried += 1
+            }
+            func settle() { for _ in 0 ..< 300 { i.advance(1.0 / 120) } }
+            func wait(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+            let top = screen.frame.maxY
+            for lit in [false, true] {
+                for count in [1, 2] {
+                    let r = i.shapeOnScreen
+                    for dy in stride(from: 0.0, to: min(r.height, 38) - 1, by: 3) {
+                        for x in stride(from: r.minX + 1, through: r.maxX - 1, by: 18) {
+                            i.model.hovering = lit
+                            i.restyle(); settle()
+                            // As a second click comes in real life: after a first one, in the same place.
+                            if count == 2 { click(CGPoint(x: x, y: top - dy)); i.close(); settle(); i.model.hovering = lit; i.restyle(); settle() }
+                            click(CGPoint(x: x, y: top - dy), count: count)
+                            if !i.model.open { dead.append("\(name) open lit=\(lit) count=\(count) x=\(Int(x - Layout.centerX(screen))) y=\(dy)") }
+                            i.close(); settle()
+                        }
+                    }
+                }
+            }
+            // Open: the notch closes it, all the way up.
+            let n = i.notchOnScreen
+            for dy in [0.0, 1, 10, 30] {
+                for x in [n.minX + 2, n.midX, n.maxX - 2] {
+                    i.open(); settle()
+                    click(CGPoint(x: x, y: top - dy))
+                    if i.model.open { dead.append("\(name) close x=\(Int(x - n.midX)) y=\(dy)"); i.close() }
+                    settle()
+                }
+            }
+            // A double click opens it once, and a third click a moment later closes it.
+            i.model.hovering = true
+            i.restyle(); settle()
+            click(CGPoint(x: n.midX, y: top - 10)); click(CGPoint(x: n.midX, y: top - 10), count: 2, after: 0.1)
+            if !i.model.open { dead.append("\(name) a double click closed what it opened") }
+            click(CGPoint(x: n.midX, y: top - 10), count: 3, after: 0.3)
+            if i.model.open { dead.append("\(name) a later click did nothing"); i.close() }
+            settle()
+            // The tabs answer from the top edge of the screen down.
+            // Held open, because the real pointer is somewhere else.
+            owner.preview(true, near: nil)
+            i.open(); settle(); wait(0.3)
+            let left = i.shapeOnScreen.minX
+            for dy in [0.0, 1, 4, 12, 24, 33] where dy < Layout.strip(screen) {
+                for (tab, x) in [(HubTab.shelf, 72.0), (.home, 28), (.mirror, 113)] {
+                    hub.tab = tab == .home ? .shelf : .home
+                    wait(0.05)
+                    click(CGPoint(x: left + x, y: top - dy)); wait(0.05)
+                    if hub.tab != tab { dead.append("\(name) tab \(tab.rawValue) y=\(dy) stayed on \(hub.tab.rawValue)") }
+                }
+            }
+            i.close(); settle(); i.discard()
+        }
+        print("clicks \(tried), ignored \(dead.count)")
+        for (k, v) in Dictionary(grouping: dead, by: { $0.replacingOccurrences(of: #"x=-?\d+ "#, with: "", options: .regularExpression) }).sorted(by: { $0.key < $1.key }) { print("  ignored:", k, "(\(v.count) spots)") }
+    }
+
     static func film(_ hub: Hub, to url: URL) {
         let owner = Islands(hub: hub)
         for (name, s, material) in [("notch", laptop, Material.black), ("top", external, .black), ("glass", laptop, .glass)] {
