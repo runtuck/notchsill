@@ -262,6 +262,7 @@ enum Snapshot {
         scene("screenshot-clipboard", height: 270, open: true)
 
         if ProcessInfo.processInfo.environment["NOTCHSILL_CLICKS"] != nil { clicks(hub); copies(); rings(hub); return }
+        if ProcessInfo.processInfo.environment["NOTCHSILL_ROUTES"] != nil { routes(hub); return }
         if let film = ProcessInfo.processInfo.environment["NOTCHSILL_FILM_DIR"] {
             hub.show(.home)
             self.film(hub, to: URL(fileURLWithPath: film, isDirectory: true))
@@ -354,6 +355,63 @@ enum Snapshot {
         }
         print("clicks \(tried), ignored \(dead.count)")
         for (k, v) in Dictionary(grouping: dead, by: { $0.replacingOccurrences(of: #"x=-?\d+ "#, with: "", options: .regularExpression) }).sorted(by: { $0.key < $1.key }) { print("  ignored:", k, "(\(v.count) spots)") }
+    }
+
+    /// Asks macOS which spots of the real panel it would send a click to, while it is at rest, lit, open and on its way back.
+    /// `clicks` can't see this: it hands clicks to the window itself. On the connected displays, behind the wallpaper.
+    static func routes(_ hub: Hub) {
+        let owner = Islands(hub: hub)
+        hub.store.settings.haptics = false
+        var wrong = 0, asked = 0
+        defer { Island.pointer = { NSEvent.mouseLocation } }
+        for screen in Islands.screens() {
+            let name = screen.notch == nil ? "no notch" : "notch", x = Layout.centerX(screen), top = screen.frame.maxY
+            Island.pointer = { CGPoint(x: x, y: top - 500) }
+            let i = Island(screen: screen, hub: hub, owner: owner)
+            i.panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 5)
+            i.show()
+            func run(_ t: Double) { for _ in 0 ..< Int(t * 60) { RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 60)); i.advance(1.0 / 60) } }
+            func gets(_ p: CGPoint) -> Bool {
+                var n = 0
+                for _ in 0 ..< 300 {
+                    n = NSWindow.windowNumber(at: p, belowWindowWithWindowNumber: n)
+                    if n == 0 || n == i.panel.windowNumber { break }
+                }
+                return n != 0
+            }
+            /// `takes`: whether the panel should get clicks here. Only what is well inside or outside counts, not the rounded corners.
+            func check(_ state: String, takes: Bool = true) {
+                let r = i.touchable
+                var bad = 0, all = 0
+                for dy in stride(from: 1.0, through: 230, by: 3) {
+                    for dx in stride(from: -350.0, through: 350, by: 10) {
+                        let p = CGPoint(x: x + dx, y: top - dy)
+                        guard takes ? r.insetBy(dx: 1, dy: 0.5).contains(p) : true else { continue }
+                        all += 1
+                        if gets(p) != takes { bad += 1 }
+                    }
+                }
+                asked += all
+                wrong += bad
+                print("routes: \(name), \(state): \(all - bad) of \(all) spots right")
+            }
+            run(0.4); check("at rest")
+            Island.pointer = { CGPoint(x: x, y: top) }
+            i.pointer(inside: true); run(0.034); check("just lit"); run(1); check("lit")
+            i.open(); run(0.1); check("opening"); run(1.2); check("open")
+            Island.pointer = { CGPoint(x: x, y: top - 500) }
+            i.pointer(inside: false); run(0.034); check("open, pointer elsewhere", takes: false)
+            Island.pointer = { CGPoint(x: x + 200, y: top - 100) }
+            i.pointerMoved(); run(0.034); check("open, pointer back")
+            Island.pointer = { CGPoint(x: x, y: top - 500) }
+            i.close(); run(0.05); check("closing", takes: false)
+            Island.pointer = { CGPoint(x: x, y: top) }
+            run(0.05); check("closing, pointer back on it"); run(1); check("lit again")
+            Island.pointer = { CGPoint(x: x, y: top - 500) }
+            i.pointer(inside: false); run(1); check("at rest again")
+            i.discard()
+        }
+        print("routes: \(asked) asked, \(wrong) wrong")
     }
 
     /// A real timer, a second long and silent, and a brief notice, from start to gone.

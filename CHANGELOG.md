@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Fixed: on a display without a notch, the notch lit up when you pointed at it but a click on it could do nothing. macOS was still using the smaller area from before it lit up, so the click went to what was behind. Notchsill now tells macOS exactly where it takes clicks.
+
 ## 1.3.0
 
 - **Timer.** Pick one of three lengths on the new Timer tab and the time left sits beside the notch. Pause it, add a minute or stop it. When it runs out it rings softly and the notch says so. The lengths are yours to choose, and a running timer survives an update.

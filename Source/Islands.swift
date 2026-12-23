@@ -306,6 +306,7 @@ final class Island: NSObject {
     private var hover: DispatchWorkItem?
     private var watch: Timer?
     private var elsewhere: Any?
+    private var moves: Any?
     /// Opened with the keyboard: stays until Esc, a click elsewhere, or the pointer comes and goes.
     private var byKey = false
     /// One swipe does one thing.
@@ -320,6 +321,8 @@ final class Island: NSObject {
     #endif
 
     private var settings: AppSettings { hub.store.settings }
+    /// Where the pointer is. Tests put it where they need it.
+    static var pointer: () -> CGPoint = { NSEvent.mouseLocation }
 
     init(screen: ScreenInfo, hub: Hub, owner: Islands) {
         self.hub = hub
@@ -461,6 +464,7 @@ final class Island: NSObject {
     private func fit() {
         if panel.frame != targetFrame { panel.setFrame(targetFrame, display: true) }
         container.place()
+        aimClicks()
     }
 
     private func settle() {
@@ -516,6 +520,7 @@ final class Island: NSObject {
         #endif
         if motion.moving {
             container.draw(motion, accent: accent)
+            pointerMoved()
         } else {
             stopLink()
             settle()
@@ -528,7 +533,7 @@ final class Island: NSObject {
         overdue?.cancel()
         link?.isPaused = true
         motion.step(dt)
-        if motion.moving { container.draw(motion, accent: accent) } else { stopLink(); settle() }
+        if motion.moving { container.draw(motion, accent: accent); pointerMoved() } else { stopLink(); settle() }
     }
     var stage: IslandContainer { container }
     var pose: Pose { motion.pose }
@@ -546,6 +551,7 @@ final class Island: NSObject {
             pull = 0
             model.open = true
             apply(animated: true)
+            aimClicks()
             startWatch()
             owner.panelOpened()
         }
@@ -560,7 +566,7 @@ final class Island: NSObject {
         pull = 0
         model.open = false
         // Closed with the pointer still on the notch: it stays lit, ready to open again.
-        model.hovering = Layout.hits(notchOnScreen, NSEvent.mouseLocation)
+        model.hovering = Layout.hits(notchOnScreen, Self.pointer())
         if !model.hovering { stopWatch() }
         apply(animated: true)
         owner.panelClosed()
@@ -572,12 +578,13 @@ final class Island: NSObject {
     private var staying: Bool { byKey || settings.closeOn == .click }
 
     private var pointerIsInside: Bool {
-        Layout.hits(touchable.insetBy(dx: -6, dy: -6), NSEvent.mouseLocation)
+        Layout.hits(touchable.insetBy(dx: -6, dy: -6), Self.pointer())
     }
 
     func pointer(inside now: Bool) {
         hover?.cancel()
         hover = nil
+        defer { aimClicks() }
         if now {
             if model.open { byKey = false; return }
             // Not while a button is down: that's a window or a selection being dragged past.
@@ -596,6 +603,27 @@ final class Island: NSObject {
         } else {
             unhover()
         }
+    }
+
+    /// Near enough to click. A little less than where the pointer counts as gone, so the two never take turns.
+    private var pointerIsOn: Bool { Layout.hits(touchable.insetBy(dx: -3, dy: -3), Self.pointer()) }
+
+    /// Says outright whether the window takes clicks. Left alone, macOS works it out from what is drawn, but keeps an old answer
+    /// when the window grows: the notch lit up and the click went to whatever was behind it. While the window is larger than
+    /// what you see of it, it takes clicks only with the pointer on the notch or the panel, so nothing around it is blocked.
+    private func aimClicks() {
+        let takes = Layout.takesClicks(small: Layout.same(panel.frame, Layout.closedFrame(model.screen, model.activity)), pointerOn: pointerIsOn,
+                                       dragging: hub.dragging || hub.draggingOut || hub.dropTarget)
+        if panel.ignoresMouseEvents == takes || !aimed { panel.ignoresMouseEvents = !takes; aimed = true }
+    }
+    private var aimed = false
+
+    /// A window that ignores clicks isn't told about the pointer either, so this looks: on every frame while it moves, and
+    /// whenever the pointer moves while it is lit or open.
+    func pointerMoved() {
+        let ignored = panel.ignoresMouseEvents
+        aimClicks()
+        if ignored, !panel.ignoresMouseEvents, pointerIsOn { pointer(inside: true) }
     }
 
     private func unhover() {
@@ -664,10 +692,17 @@ final class Island: NSObject {
                 }
             }
         }
+        if moves == nil {
+            moves = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pointerMoved() }
+            }
+        }
         watch?.invalidate()
         let t = Timer(timeInterval: 0.8, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.pointerIsInside else { return }
+                guard let self else { return }
+                self.pointerMoved()
+                guard !self.pointerIsInside else { return }
                 if !self.model.open { self.unhover() } else if self.hover == nil, !self.holding { self.closeSoon() }
             }
         }
@@ -681,6 +716,8 @@ final class Island: NSObject {
         watch = nil
         if let elsewhere { NSEvent.removeMonitor(elsewhere) }
         elsewhere = nil
+        if let moves { NSEvent.removeMonitor(moves) }
+        moves = nil
     }
 
     private func key(_ e: NSEvent) -> Bool {

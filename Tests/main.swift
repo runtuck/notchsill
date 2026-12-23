@@ -173,6 +173,10 @@ do {
     for gap in [0.05, 0.2, 0.3, 0.45, 0.5] { check(!Layout.clickCounts(since: gap, doubleClick: 0.5), "a double click \(gap) s apart counts once") }
     check(Layout.clickCounts(since: 0.6, doubleClick: 0.5) && Layout.clickCounts(since: 100, doubleClick: 0.5), "a later click counts")
     check(!Layout.clickCounts(since: 0.3, doubleClick: 0.15), "however fast you set double clicks")
+    check(Layout.takesClicks(small: true, pointerOn: false, dragging: false), "at rest the notch always takes clicks")
+    check(Layout.takesClicks(small: false, pointerOn: true, dragging: false), "lit or open it takes clicks under the pointer")
+    check(Layout.takesClicks(small: false, pointerOn: false, dragging: true), "and files dragged to it")
+    check(!Layout.takesClicks(small: false, pointerOn: false, dragging: false), "but nothing around it is blocked")
 }
 
 // MARK: - Glass

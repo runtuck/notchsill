@@ -138,6 +138,10 @@ enum Layout {
         last > max(doubleClick, 0.35) || last < 0
     }
 
+    /// Whether the window should take clicks. At rest it is exactly the notch, so always. Larger, only for a pointer on what
+    /// you see of it, or for files being dragged there.
+    static func takesClicks(small: Bool, pointerOn: Bool, dragging: Bool) -> Bool { small || pointerOn || dragging }
+
     /// The same place, allowing for macOS rounding a frame.
     static func same(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
