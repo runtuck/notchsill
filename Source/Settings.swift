@@ -506,22 +506,54 @@ struct WindowTint: ViewModifier {
 
 /// A switch in Notchsill's amber, read by VoiceOver as a standard switch.
 struct SillSwitch: ToggleStyle {
-    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View { SillToggle(configuration: configuration) }
+}
 
-    func makeBody(configuration: Configuration) -> some View {
+/// The knob slides first and the setting changes right after it lands: redrawing the page for the new setting takes longer
+/// than a frame, and done together it made the slide stutter.
+private struct SillToggle: View {
+    static let slide = 0.18
+
+    let configuration: ToggleStyleConfiguration
+    @Environment(\.isEnabled) private var enabled
+    /// Where you put the switch, until the setting has followed.
+    @State private var chosen: Bool?
+    @State private var follow: DispatchWorkItem?
+
+    var body: some View {
+        let on = chosen ?? configuration.isOn
         HStack(spacing: 8) {
             configuration.label.opacity(enabled ? 1 : 0.5)
             Spacer(minLength: 8)
-            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                Capsule().fill(configuration.isOn ? Color(red: 0.94, green: 0.60, blue: 0.13) : Color.secondary.opacity(0.28))
+            ZStack(alignment: on ? .trailing : .leading) {
+                Capsule().fill(on ? Color(red: 0.94, green: 0.60, blue: 0.13) : Color.secondary.opacity(0.28))
                 Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5).padding(2)
             }
             .frame(width: 30, height: 18)
             .opacity(enabled ? 1 : 0.45)
         }
         .contentShape(Rectangle())
-        .onTapGesture { if enabled { withAnimation(.snappy(duration: 0.18)) { configuration.isOn.toggle() } } }
+        .onTapGesture { if enabled { flip(to: !on) } }
+        .onDisappear { settle() }
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+
+    private func flip(to value: Bool) {
+        withAnimation(.snappy(duration: Self.slide)) { chosen = value }
+        follow?.cancel()
+        let work = DispatchWorkItem { MainActor.assumeIsolated { settle() } }
+        follow = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.slide + 0.04, execute: work)
+    }
+
+    private func settle() {
+        follow?.cancel()
+        follow = nil
+        guard let value = chosen else { return }
+        withAnimation(.snappy(duration: Self.slide)) {
+            if configuration.isOn != value { configuration.isOn = value }
+            chosen = nil
+        }
     }
 }
 

@@ -14,8 +14,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION=1.3.2
-BUILD=8
+VERSION=1.3.3
+BUILD=9
 MIN_MACOS=14.0
 MODE=${1:-build}
 CORE=(Source/Layout.swift Source/Motion.swift Source/Core.swift Source/Moments.swift Source/Store.swift Source/ReleaseCheck.swift)

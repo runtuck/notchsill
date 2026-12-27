@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.3
+
+- **Smoother music bars.** The bars beside the notch now move at up to 60 frames a second. They ran at 12 before to save power, and it showed. They still stand still in Low Power Mode and with Reduce Motion, and you can turn them off in Settings > Contents > Animate the bars.
+- **Smoother switches.** The switches in Settings and the welcome window no longer stutter as they slide.
+
 ## 1.3.2
 
 - **Stays with you in full screen.** A running timer, the next event's countdown and music now show over full-screen apps, where the notch used to be empty until you pointed at it. Music stays hidden over the app that is playing it, so nothing sits on top of a film. Prefer it empty? Settings > Behavior > Over full-screen apps > Only when you point at it. If you had picked that yourself, please pick it again: it was also the old default, so Notchsill can't tell the two apart.

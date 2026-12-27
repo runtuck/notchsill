@@ -252,7 +252,7 @@ struct LevelBar: View {
     }
 }
 
-/// Four bars beside the notch while music plays. The window server animates them at a low frame rate, so Notchsill itself
+/// Four bars beside the notch while music plays. The window server animates them, up to 60 times a second, so Notchsill itself
 /// does no work for them; they stand still with Reduce Motion or Low Power Mode on.
 struct Bars: NSViewRepresentable {
     let color: NSColor
@@ -325,7 +325,7 @@ final class BarsView: NSView {
             a.duration = [1.1, 0.9, 1.25, 1.0][i]
             a.repeatCount = .infinity
             a.calculationMode = .cubic
-            a.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
             b.add(a, forKey: "bounce")
         }
     }

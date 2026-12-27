@@ -35,7 +35,7 @@ final class Updater {
     }
 
     #if SNAPSHOT || UITEST
-    let current = Version("1.3.2")!
+    let current = Version("1.3.3")!
     #else
     let current: Version = Version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") ?? Version("0.0.0")!
     #endif
